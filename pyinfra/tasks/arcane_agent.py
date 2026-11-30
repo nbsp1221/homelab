@@ -82,13 +82,16 @@ def _bootstrap() -> None:
     for existing in (project_directories or "").splitlines():
         if existing == directory:
             continue
-        # Compose may record a physical directory while the SSH user uses a symlink.
-        comparison = f"test {quote(existing)} -ef {quote(directory)}"
-        same_directory = host.get_fact(
+        # Resolve symlinks, but keep separate bind-mount paths distinct.
+        canonical = host.get_fact(
             Command,
-            command=f"if {comparison}; then echo same; fi",
+            command=(
+                f"realpath -e -- {quote(existing)} {quote(directory)}"
+                " 2>/dev/null || true"
+            ),
         )
-        if not same_directory:
+        paths = (canonical or "").splitlines()
+        if len(paths) != 2 or paths[0] != paths[1]:
             raise DeployError(
                 f"Arcane Agent already has a Compose project in {existing}"
             )

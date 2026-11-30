@@ -13,7 +13,8 @@ services:
       - ARCANE_AGENT_TOKEN_FILE=/run/secrets/arcane-agent-token
       - ARCANE_MANAGER_API_URL=${ARCANE_MANAGER_API_URL:?Set ARCANE_MANAGER_API_URL}
     secrets:
-      - arcane-agent-token
+      - source: enrollment-token
+        target: arcane-agent-token
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - arcane-data:/app/data
@@ -22,5 +23,5 @@ volumes:
   arcane-data:
 
 secrets:
-  arcane-agent-token:
-    file: ./.env.arcane-agent-token
+  enrollment-token:
+    file: ./enrollment-token.txt

@@ -9,6 +9,7 @@ This executor applies the selected configuration to managed Linux hosts. Run pyi
 - Install current Docker Engine and Docker Compose from Docker's official
   repository.
 - Manage the GCP host's systemd-resolved/Tailscale DNS integration through a dedicated, IAP-guarded deployment with local rollback and DNS verification.
+- Bootstrap Arcane Agent on an explicitly selected Docker host.
 - Run Docker upgrades and operating-system maintenance on explicit request.
 
 Provision cloud resources, enroll Tailscale, and manage firewalls and secrets through their respective tools.
@@ -99,7 +100,11 @@ Docker installation adds the non-root SSH login account to the `docker` group. S
 
 On hosts with password-protected sudo, add `--data _sudo=false` to plan using unprivileged facts. Use this override only for a preview. The install task follows Docker's [Ubuntu](https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository) and [Debian](https://docs.docker.com/engine/install/debian/#install-using-the-repository) APT repository procedure. It downloads the signing key if the key is missing, its owner is not root, or Docker packages are missing. It refreshes repository metadata and ensures the packages and service are present. Review and remove any packages reported as conflicts before running the installer again. Use `tasks.docker.upgrade` to upgrade installed, unheld Docker packages. Both Docker tasks make APT stop when a package removal would be required. General package maintenance can also upgrade Docker during an explicit OS upgrade.
 
-Deploy and recover [Caddy](../compose/caddy-gcp/README.md), [Arcane Manager](../stacks/arcane/README.md), and [Arcane Agent](../stacks/arcane-agent/README.md) through their Docker Compose procedures. Use [Arcane Git Pull](../arcane/syncs/README.md) for routine application updates.
+### Bootstrap Arcane Agent
+
+Run `uv run --locked pyinfra inventory.py tasks.arcane_agent.install --limit mini-01` to install the Agent as the SSH login user. Add `--dry` to preview. See [Agent setup](../stacks/arcane-agent/README.md#install) for first-run inputs and migration. This task is independent of the cloud baseline.
+
+Deploy and recover [Caddy](../compose/caddy-gcp/README.md) and [Arcane Manager](../stacks/arcane/README.md) through their Docker Compose procedures. Use [Arcane Git Pull](../arcane/syncs/README.md) for routine application updates.
 
 ## Project layout
 

@@ -4,6 +4,22 @@ import sys
 from pathlib import Path
 
 import pytest
+from pyinfra.api.exceptions import DeployError
+
+from tasks.arcane_agent import manager_url
+
+
+@pytest.fixture(autouse=True)
+def docker_cli(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    executable = bindir / "docker"
+    executable.write_text(
+        '#!/bin/sh\n[ "$1" = ps ] || exit 2\nprintf "%s" "$TEST_PROJECT_DIRECTORY"\n'
+    )
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("TEST_PROJECT_DIRECTORY", "")
 
 
 def run_install(home, *args):
@@ -52,3 +68,42 @@ def test_missing_input_in_unattended_apply_preserves_existing_input(tmp_path, mi
     assert contents not in result.stdout
     assert existing.read_text() == contents
     assert not (directory / missing).exists()
+
+
+def test_foreign_project_stops_before_writing(tmp_path, monkeypatch):
+    other = str(tmp_path / "custom-deployment")
+    monkeypatch.setenv("TEST_PROJECT_DIRECTORY", other)
+    result = run_install(tmp_path, "--yes")
+    assert result.returncode != 0
+    assert f"Compose project in {other}" in result.stdout
+    assert not (tmp_path / "stacks").exists()
+
+
+@pytest.mark.parametrize(
+    "filename", ["compose.override.yaml", "docker-compose.override.yml"]
+)
+def test_override_reported_before_changing_inputs(tmp_path, filename):
+    directory = tmp_path / "stacks/arcane-agent"
+    directory.mkdir(parents=True)
+    override = directory / filename
+    override.write_text("services: {}")
+    result = run_install(tmp_path, "--yes")
+    assert result.returncode != 0
+    assert f"override before applying: {override}" in result.stdout
+    assert not (directory / "compose.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["https://manager.test:3552x", "https://manager.test:65536", "https://[bad"],
+)
+def test_invalid_manager_address_is_rejected(address):
+    with pytest.raises(DeployError):
+        manager_url(address)
+
+
+@pytest.mark.parametrize(
+    "address", ["https://manager.test:3552", "http://manager.test"]
+)
+def test_valid_manager_address_is_preserved(address):
+    assert manager_url(address) == address

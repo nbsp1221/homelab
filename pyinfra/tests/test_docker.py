@@ -44,7 +44,8 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
         "architecture",
         "suite",
         "identity",
-        "groups",
+        "login_gids",
+        "docker_group",
         "operator",
     ),
     [
@@ -54,7 +55,8 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
             "amd64",
             "bookworm",
             "1001\nexample-operator",
-            "users",
+            "31041",
+            "docker:x:31042:",
             "example-operator",
         ),
         (
@@ -63,7 +65,8 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
             "arm64",
             "noble",
             "0\nroot",
-            "root",
+            "0",
+            None,
             None,
         ),
         (
@@ -72,8 +75,19 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
             "amd64",
             "bookworm",
             "1001\nexample-operator",
-            "users docker",
+            "100 31042",
+            "docker:x:31042:example-operator",
             None,
+        ),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "100",
+            None,
+            "example-operator",
         ),
     ],
 )
@@ -84,7 +98,8 @@ def test_install_configures_official_packages_and_login_access(
     architecture,
     suite,
     identity,
-    groups,
+    login_gids,
+    docker_group,
     operator,
 ):
     facts = {
@@ -97,9 +112,12 @@ def test_install_configures_official_packages_and_login_access(
     def get_fact(fact, **kwargs):
         if fact is docker.Command:
             assert kwargs["_sudo"] is False
-            if kwargs["command"].startswith("id -Gn"):
-                return groups
-            return identity
+            if kwargs["command"] == "id -u && id -un":
+                return identity
+            if kwargs["command"].startswith("getent group docker"):
+                return docker_group
+            assert kwargs["command"] == "id -G -- example-operator"
+            return login_gids
         return facts[fact]
 
     monkeypatch.setattr(docker, "host", SimpleNamespace(get_fact=get_fact))

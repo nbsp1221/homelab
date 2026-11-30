@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -196,7 +197,7 @@ def test_missing_python_stops_preflight(dns_world) -> None:
     (root / "configured").touch()
 
     assert run(dns.PREREQUISITES, isolated_path=True).stdout == ""
-    (tools / "python3").symlink_to("/usr/bin/python3")
+    (tools / "python3").symlink_to(sys.executable)
     assert run(dns.PREREQUISITES, isolated_path=True).stdout == "ready"
 
 

@@ -121,14 +121,22 @@ def install() -> None:
     ).splitlines()
     if login_uid == "0":
         return
-    groups = host.get_fact(
-        Command, command=f"id -Gn -- {quote(login_user)}", _sudo=False
+    # The package creates the docker group on first install.
+    docker_group = host.get_fact(
+        Command, command='getent group docker || test "$?" -eq 2', _sudo=False
     )
-    if "docker" not in groups.split():
-        server.shell(
-            name=f"Grant {login_user} access to Docker Engine",
-            commands=join(["usermod", "-aG", "docker", "--", login_user]),
+    if docker_group:
+        docker_gid = docker_group.split(":")[2]
+        login_gids = host.get_fact(
+            Command, command=f"id -G -- {quote(login_user)}", _sudo=False
         )
+        if docker_gid in login_gids.split():
+            return
+
+    server.shell(
+        name=f"Grant {login_user} access to Docker Engine",
+        commands=join(["usermod", "-aG", "docker", "--", login_user]),
+    )
 
 
 def build_upgrade_command() -> str:

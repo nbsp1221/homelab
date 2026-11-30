@@ -38,10 +38,11 @@ docker ps --all --filter label=com.docker.compose.project=arcane-agent --format 
 
 If the first command lists an override, reconcile its settings and move the file outside the project first. The second command includes stopped containers. If it lists another container or another deployment directory, resolve project ownership before continuing.
 
-Check the source inputs, unused destination and retained identity volume before stopping the tunnel. Run the remaining steps only if all checks succeed.
+Prepare the destination parent and verify that you can write to and enter it. Check the source inputs, unused destination and retained identity volume before stopping the tunnel. Run the remaining steps only if all checks succeed.
 
 ```sh
 test -f .env && test -f .env.arcane-agent-token &&
+  mkdir -p ~/stacks && test -w ~/stacks && test -x ~/stacks &&
   test ! -e ~/stacks/arcane-agent && test ! -L ~/stacks/arcane-agent &&
   docker volume inspect arcane-agent_arcane-data --format '{{.Name}}'
 ```
@@ -51,8 +52,7 @@ If the container list showed only the expected Agent in this source directory, r
 Move the files, keeping the volume. The management tunnel will reconnect after bootstrap. For a symlinked source, move the actual directory and remove the obsolete link before running bootstrap.
 
 ```sh
-mkdir -p ~/stacks &&
-  mv -T "$(pwd -P)" ~/stacks/arcane-agent &&
+mv -T "$(pwd -P)" ~/stacks/arcane-agent &&
   mv ~/stacks/arcane-agent/.env.arcane-agent-token ~/stacks/arcane-agent/enrollment-token.txt
 ```
 

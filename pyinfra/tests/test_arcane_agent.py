@@ -79,6 +79,22 @@ def test_foreign_project_stops_before_writing(tmp_path, monkeypatch):
     assert not (tmp_path / "stacks").exists()
 
 
+@pytest.mark.parametrize("use_alias", [False, True])
+def test_missing_running_project_directory_stops_before_writing(
+    tmp_path, monkeypatch, use_alias
+):
+    storage = tmp_path / "disk"
+    storage.mkdir()
+    stacks = tmp_path / "stacks"
+    stacks.symlink_to(storage, target_is_directory=True)
+    missing = (storage if use_alias else stacks) / "arcane-agent"
+    monkeypatch.setenv("TEST_PROJECT_DIRECTORY", str(missing))
+    result = run_install(tmp_path, "--yes")
+    assert result.returncode != 0
+    assert f"Compose project in {missing}" in result.stdout
+    assert not missing.exists()
+
+
 def test_project_reapply_accepts_an_alias_to_the_same_directory(tmp_path, monkeypatch):
     storage = tmp_path / "disk"
     project = storage / "arcane-agent"

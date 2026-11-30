@@ -80,18 +80,16 @@ def _bootstrap() -> None:
         ),
     )
     for existing in (project_directories or "").splitlines():
-        if existing == directory:
-            continue
-        # Resolve symlinks, but keep separate bind-mount paths distinct.
-        canonical = host.get_fact(
+        # cd -P requires an existing directory and resolves symlinks, not bind mounts.
+        same_directory = host.get_fact(
             Command,
             command=(
-                f"realpath -e -- {quote(existing)} {quote(directory)}"
-                " 2>/dev/null || true"
+                f"if cd -P {quote(existing)} && previous=$PWD && "
+                f'cd -P {quote(directory)} && [ "$previous" = "$PWD" ]; '
+                "then echo same; fi"
             ),
         )
-        paths = (canonical or "").splitlines()
-        if len(paths) != 2 or paths[0] != paths[1]:
+        if same_directory != "same":
             raise DeployError(
                 f"Arcane Agent already has a Compose project in {existing}"
             )

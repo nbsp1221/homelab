@@ -14,23 +14,23 @@ Simply starting resolved or clearing its failure state leaves these two resolver
 
 The migration briefly stops Tailscale. **Run it through an independent GCP IAP SSH connection, after operator approval.** An ordinary Tailscale SSH connection is rejected before any changes when migration is needed. A converged host is a no-op and does not need this transport override.
 
-Configure the IAP alias and Google credentials on the controller. Add the independently verified host key to the alias's `UserKnownHostsFile` under its configured `HostName`. Paramiko checks the effective hostname. An OpenSSH `HostKeyAlias` entry alone does not supply that mapping. Include the original cloud, public, and private DNS probes in the controller's private `gcp.py` group data.
+Configure the IAP alias and Google credentials on the controller. Add the independently verified host key to the alias's `UserKnownHostsFile` under its configured `HostName`. Paramiko checks the effective hostname. An OpenSSH `HostKeyAlias` entry alone does not supply that mapping.
 
-The target must already have enabled Tailscale and systemd-resolved services, the resolver files, `busctl`, `getent`, `resolvectl`, `timeout`, and `tailscale wait`. Install packages and enroll the node before running this procedure.
+Before running this procedure, enable Tailscale and systemd-resolved on the target, enroll it in a tailnet with MagicDNS enabled, and confirm that it has a Tailscale IPv4 address. The target needs the resolver files and the `busctl`, `getent`, `python3`, `resolvectl`, `timeout`, and `tailscale wait` commands.
 
 ## Preview and apply
 
 From `pyinfra`, replace both aliases with the controller's configured names.
 
 ```bash
-uv run pyinfra --group-data "$HOME/.config/homelab/group_data" inventory.py tasks.dns.configure_dns \
+uv run pyinfra inventory.py tasks.dns.configure_dns \
   --limit gcp-01 \
   --data ssh_hostname=gcp-01-iap --dry --serial
 ```
 
 After checking the target, the preview, IAP access and the maintenance impact, apply the same command with `--serial --yes` in place of `--dry --serial`. Expect a temporary loss of Tailscale connectivity and monitoring while its daemon restarts. IAP remains the management path. No reboot is performed.
 
-The migration runs stop/link/start in one remote operation. It keeps private copies of the prior resolver file and any Tailscale resolver backup in a unique `/var/backups/homelab-dns.*` directory before stopping Tailscale. It starts resolved, promotes the stub symlink and starts the existing Tailscale daemon. It then waits for Tailscale and verifies the three declared public, GCP and tailnet probe names through both the ordinary resolver and resolved's native API.
+The migration runs stop/link/start in one remote operation. It keeps private copies of the prior resolver file and any Tailscale resolver backup in a unique `/var/backups/homelab-dns.*` directory before stopping Tailscale. It starts resolved, promotes the stub symlink and starts the existing Tailscale daemon. It then waits for Tailscale and verifies public DNS, GCP metadata DNS, and MagicDNS through both resolver paths.
 
 An error or handled termination signal triggers an attempt to restore both previous DNS files and start Tailscale again; the operation still fails so the operator can inspect the result. A power loss, `SIGKILL`, filesystem failure or failed recovery command cannot be guaranteed recoverable by a shell trap. Keep IAP available and check the retained backup path in the output before declaring recovery complete. No automatic backup deletion is performed.
 
@@ -39,11 +39,11 @@ An error or handled termination signal triggers an attempt to restore both previ
 Run the independent read-only DNS check.
 
 ```bash
-uv run pyinfra --group-data "$HOME/.config/homelab/group_data" inventory.py tasks.dns.verify_dns \
+uv run pyinfra inventory.py tasks.dns.verify_dns \
   --limit gcp-01 --serial --yes
 ```
 
-DNS verification requires the stub link, both enabled/running services and Tailscale link DNS. It queries every declared probe through `getent` and `resolvectl query --cache=no`, with bounded query timeouts. Check the HTTPS endpoints separately using the [Caddy operating procedure](../compose/caddy-gcp/README.md#verify).
+DNS verification requires the stub link, both enabled/running services and Tailscale link DNS. It checks `deb.debian.org` and `metadata.google.internal` through `getent` and `resolvectl`. For MagicDNS, it reads the target's own fully qualified name and Tailscale IPv4 from `tailscale status --json --peers=false`. Both resolvers must return that IPv4. `resolvectl` must answer through `tailscale0` with its local cache and synthetic answers disabled. This works without a controller-side probe list or a second device. Check the HTTPS endpoints separately using the [Caddy operating procedure](../compose/caddy-gcp/README.md#verify).
 
 Run `tasks.dns.configure_dns` again after a successful apply; it should plan zero operations and avoid another Tailscale restart. The baseline leaves DNS migration to this dedicated IAP procedure.
 

@@ -38,19 +38,28 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("distribution", "release_meta", "architecture", "suite"),
+    ("distribution", "release_meta", "architecture", "suite", "identity", "operator"),
     [
-        ("Debian", {"VERSION_CODENAME": "bookworm"}, "amd64", "bookworm"),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "example-operator",
+        ),
         (
             "Ubuntu",
             {"VERSION_CODENAME": "example", "UBUNTU_CODENAME": "noble"},
             "arm64",
             "noble",
+            "0\nroot",
+            None,
         ),
     ],
 )
-def test_install_uses_the_official_apt_source_without_package_removals(
-    monkeypatch, distribution, release_meta, architecture, suite
+def test_install_configures_official_packages_and_login_access(
+    monkeypatch, distribution, release_meta, architecture, suite, identity, operator
 ):
     facts = {
         docker.LinuxDistribution: {"name": distribution, "release_meta": release_meta},
@@ -58,12 +67,15 @@ def test_install_uses_the_official_apt_source_without_package_removals(
         docker.DebPackages: {},
         docker.File: None,
     }
-    monkeypatch.setattr(
-        docker,
-        "host",
-        SimpleNamespace(data={}, get_fact=lambda fact, **kwargs: facts[fact]),
-    )
-    packages, source, download = Mock(), Mock(), Mock()
+
+    def get_fact(fact, **kwargs):
+        if fact is docker.Command:
+            return identity if kwargs.get("_sudo") is False else "0\nroot"
+        return facts[fact]
+
+    monkeypatch.setattr(docker, "host", SimpleNamespace(get_fact=get_fact))
+    packages, source, download, user = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(docker.server, "user", user)
     monkeypatch.setattr(docker.apt, "packages", packages)
     monkeypatch.setattr(docker.apt, "sources_file", source)
     monkeypatch.setattr(docker.files, "directory", Mock())
@@ -88,6 +100,14 @@ def test_install_uses_the_official_apt_source_without_package_removals(
     assert set(prerequisites["packages"]) == {"ca-certificates", "curl"}
     assert "docker-compose-plugin" in install["packages"]
     assert install["update"] is True
+    if operator is None:
+        user.assert_not_called()
+    else:
+        user.assert_called_once()
+        args = user.call_args.kwargs
+        assert args["user"] == operator
+        assert args["groups"] == ["docker"]
+        assert args["append"] is True
 
 
 def test_install_rejects_distribution_compose_before_any_apt_operation(monkeypatch):
@@ -136,6 +156,7 @@ def test_reapply_downloads_the_key_only_when_needed(
         docker.DebArch: "amd64",
         docker.DebPackages: installed,
         docker.File: {"user": key_owner},
+        docker.Command: "0\nroot",
     }
     monkeypatch.setattr(
         docker,

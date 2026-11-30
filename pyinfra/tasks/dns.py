@@ -1,4 +1,3 @@
-import re
 import shlex
 from ipaddress import ip_address, ip_network
 from textwrap import dedent
@@ -33,24 +32,61 @@ PREREQUISITES = dedent(
       ! test -d {RESOLV_PATH} &&
       systemctl is-enabled --quiet systemd-resolved &&
       systemctl is-enabled --quiet tailscaled &&
-      command -v busctl getent resolvectl timeout >/dev/null &&
+      command -v busctl getent python3 resolvectl timeout >/dev/null &&
       tailscale wait --help >/dev/null 2>&1; then printf ready; fi
     """
 )
 
 
-def dns_probe_names(values: tuple[str, ...]) -> tuple[str, ...]:
-    if not values or any(
-        not isinstance(value, str)
-        or len(value) > 253
-        or any(
-            not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
-            for label in value.split(".")
+# Runs on the target after Tailscale is ready, using the current device identity.
+CHECK_MAGIC_DNS = dedent(
+    """\
+    import json
+    import subprocess
+    import sys
+    from ipaddress import IPv4Address, ip_address
+
+    def run_dns_command(*command):
+        try:
+            return subprocess.check_output(
+                command, stderr=subprocess.DEVNULL, text=True, timeout=10
+            )
+        except (OSError, subprocess.SubprocessError):
+            sys.exit(f"MagicDNS verification: {command[0]} failed")
+
+    status_json = run_dns_command("tailscale", "status", "--json", "--peers=false")
+    try:
+        status = json.loads(status_json)
+        if (
+            status["BackendState"] != "Running"
+            or not status["CurrentTailnet"]["MagicDNSEnabled"]
+        ):
+            sys.exit("Connect the node to a tailnet with MagicDNS enabled")
+        node = status["Self"]
+        name = node["DNSName"]
+        if not isinstance(name, str) or not name.endswith("."):
+            raise ValueError
+        address = next(
+            str(ip) for ip in map(ip_address, node["TailscaleIPs"])
+            if isinstance(ip, IPv4Address)
         )
-        for value in values
-    ):
-        raise ValueError("DNS probes must be nonempty, valid hostnames")
-    return tuple(values)
+    except (KeyError, TypeError, ValueError, StopIteration):
+        sys.exit("Could not read the node's MagicDNS name and IPv4 address")
+
+    hosts = run_dns_command("getent", "ahostsv4", "--", name)
+    if not any(line.split()[:1] == [address] for line in hosts.splitlines()):
+        sys.exit("getent did not return the node's Tailscale IPv4")
+
+    answer = run_dns_command(
+        "resolvectl", "query", "--cache=no", "--synthesize=no",
+        "--protocol=dns", "--type=A", "--", name,
+    )
+    expected_record = ["IN", "A", address, "--", "link:", "tailscale0"]
+    if not any(line.split()[1:] == expected_record for line in answer.splitlines()):
+        sys.exit("resolved did not return the node's IPv4 via tailscale0")
+    print("dns_ok=MagicDNS")
+    """
+)
 
 
 def is_iap_connection(connection: str) -> bool:
@@ -63,8 +99,8 @@ def is_iap_connection(connection: str) -> bool:
         return False
 
 
-def build_dns_verification(probes: tuple[str, ...]) -> str:
-    names = shlex.join(dns_probe_names(probes))
+def build_dns_verification() -> str:
+    magic_dns_check = shlex.quote(CHECK_MAGIC_DNS)
     return dedent(
         f"""\
         set -eu
@@ -72,17 +108,18 @@ def build_dns_verification(probes: tuple[str, ...]) -> str:
           echo 'DNS must use the resolved stub and Tailscale link DNS' >&2
           exit 1
         fi
-        for name in {names}; do
+        for name in deb.debian.org metadata.google.internal; do
           timeout 10 getent ahostsv4 "$name" >/dev/null
           timeout 10 resolvectl query --cache=no --type=A "$name" >/dev/null
           printf 'dns_ok=%s\\n' "$name"
         done
+        LC_ALL=C python3 -c {magic_dns_check}
         """
     )
 
 
-def build_dns_migration(probes: tuple[str, ...]) -> str:
-    verification = shlex.quote(build_dns_verification(probes))
+def build_dns_migration() -> str:
+    verification = shlex.quote(build_dns_verification())
     # Keep stop/link/start in one remote command so a failed promotion can restore
     # both DNS files before pyinfra aborts. This must run over the independent IAP path.
     return dedent(
@@ -135,10 +172,6 @@ def build_dns_migration(probes: tuple[str, ...]) -> str:
 def configure_dns() -> None:
     if not host.data.manage_resolved_dns:
         return
-    try:
-        probes = dns_probe_names(tuple(host.data.dns_probe_names))
-    except ValueError as error:
-        raise DeployError(str(error)) from error
     if host.get_fact(Command, command=DNS_STATE_COMMAND) == "configured":
         return
     if host.get_fact(Command, command=PREREQUISITES) != "ready":
@@ -156,7 +189,7 @@ def configure_dns() -> None:
         )
     server.shell(
         name="Migrate DNS over IAP with local rollback and native DNS checks",
-        commands=build_dns_migration(probes),
+        commands=build_dns_migration(),
     )
 
 
@@ -165,5 +198,5 @@ def verify_dns() -> None:
     if host.data.manage_resolved_dns:
         server.shell(
             name="Verify resolver integration and public, cloud and Tailscale DNS",
-            commands=build_dns_verification(tuple(host.data.dns_probe_names)),
+            commands=build_dns_verification(),
         )

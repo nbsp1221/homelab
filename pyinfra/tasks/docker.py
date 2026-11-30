@@ -5,7 +5,7 @@ from pyinfra.api import deploy
 from pyinfra.api.exceptions import DeployError
 from pyinfra.facts.deb import DebArch, DebPackages
 from pyinfra.facts.files import File
-from pyinfra.facts.server import LinuxDistribution, Users
+from pyinfra.facts.server import Command, LinuxDistribution
 from pyinfra.operations import apt, files, server, systemd
 
 DOCKER_PACKAGES = (
@@ -58,14 +58,6 @@ def install() -> None:
             "Conflicting Docker packages require manual removal: "
             + ", ".join(conflicts)
         )
-
-    operators = tuple(host.data.get("docker_users", ()))
-    if operators:
-        missing = sorted(set(operators) - set(host.get_fact(Users)))
-        if missing:
-            raise DeployError(
-                "Docker operators must already exist: " + ", ".join(missing)
-            )
 
     repository = f"https://download.docker.com/linux/{name}"
     if not set(DOCKER_PREREQUISITES).issubset(installed):
@@ -123,10 +115,14 @@ def install() -> None:
         enabled=True,
     )
 
-    for operator in operators:
+    # Read the login identity without the sudo used for installation.
+    login_uid, login_user = host.get_fact(
+        Command, command="id -u && id -un", _sudo=False
+    ).splitlines()
+    if login_uid != "0":
         server.user(
-            name=f"Grant {operator} access to Docker Engine",
-            user=operator,
+            name=f"Grant {login_user} access to Docker Engine",
+            user=login_user,
             groups=["docker"],
             append=True,
         )

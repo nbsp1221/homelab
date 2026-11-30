@@ -79,6 +79,16 @@ def test_foreign_project_stops_before_writing(tmp_path, monkeypatch):
     assert not (tmp_path / "stacks").exists()
 
 
+def test_project_reapply_accepts_an_alias_to_the_same_directory(tmp_path, monkeypatch):
+    storage = tmp_path / "disk"
+    project = storage / "arcane-agent"
+    project.mkdir(parents=True)
+    (tmp_path / "stacks").symlink_to(storage, target_is_directory=True)
+    monkeypatch.setenv("TEST_PROJECT_DIRECTORY", str(project))
+    result = run_install(tmp_path, "--dry")
+    assert result.returncode == 0, result.stdout
+
+
 @pytest.mark.parametrize(
     "filename", ["compose.override.yaml", "docker-compose.override.yml"]
 )

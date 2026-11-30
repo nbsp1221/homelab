@@ -27,19 +27,25 @@ Keep both input files outside Git. Reapplying preserves their contents and runs 
 
 The task stops before making changes if the previous deployment directory exists, if a container from the Agent Compose project belongs to a different directory, or if the destination contains a Compose override. Review any override settings before migration. The bootstrap applies the repository Compose definition.
 
-For the previous repository layout, verify that the destination is unused and the project is named `arcane-agent`. From the original deployment directory, remove **only the Agent container**, leaving the data volume in place. The management tunnel is unavailable until the task starts the Agent again. Other workloads keep running.
+For the previous repository layout, check the source **while the Agent is still running**. Substitute its actual deployment directory if it differs from the example.
 
 ```sh
 cd ~/compose/arcane-agent
-docker compose rm --stop --force arcane-agent
+find . -maxdepth 1 '(' -name compose.override.yaml -o -name compose.override.yml \
+  -o -name docker-compose.override.yaml -o -name docker-compose.override.yml ')' -print
+docker ps --all --filter label=com.docker.compose.project=arcane-agent --format '{{.Names}} {{.Status}} {{.Label "com.docker.compose.project.working_dir"}}'
 ```
 
-Move the project files and rename the token file. Adapt the source path if you originally chose a different directory. For a symlinked installation, move the actual files and remove the obsolete link.
+Proceed only when the first command prints nothing and the second lists just the expected Agent in the source directory. The list includes stopped containers. If there is an override, reconcile its settings and move the file outside the project before continuing. If the project contains another container, leave the Agent running and resolve project ownership first. Verify that the source has both existing inputs and the destination is unused.
+
+Then remove only the Agent container, retaining the volume, and move its deployment files. The tunnel is unavailable until bootstrap completes. For a symlinked source, move the actual files and remove the obsolete link.
 
 ```sh
 mkdir -p ~/stacks
 test ! -e ~/stacks/arcane-agent &&
-  mv -T ~/compose/arcane-agent ~/stacks/arcane-agent &&
+  test -f .env && test -f .env.arcane-agent-token &&
+  docker compose rm --stop --force arcane-agent &&
+  mv -T "$(pwd -P)" ~/stacks/arcane-agent &&
   mv ~/stacks/arcane-agent/.env.arcane-agent-token ~/stacks/arcane-agent/enrollment-token.txt
 ```
 

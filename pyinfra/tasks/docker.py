@@ -1,11 +1,11 @@
-from shlex import join
+from shlex import join, quote
 
 from pyinfra import host
 from pyinfra.api import deploy
 from pyinfra.api.exceptions import DeployError
 from pyinfra.facts.deb import DebArch, DebPackages
 from pyinfra.facts.files import File
-from pyinfra.facts.server import LinuxDistribution, Users
+from pyinfra.facts.server import Command, LinuxDistribution
 from pyinfra.operations import apt, files, server, systemd
 
 DOCKER_PACKAGES = (
@@ -58,14 +58,6 @@ def install() -> None:
             "Conflicting Docker packages require manual removal: "
             + ", ".join(conflicts)
         )
-
-    operators = tuple(host.data.get("docker_users", ()))
-    if operators:
-        missing = sorted(set(operators) - set(host.get_fact(Users)))
-        if missing:
-            raise DeployError(
-                "Docker operators must already exist: " + ", ".join(missing)
-            )
 
     repository = f"https://download.docker.com/linux/{name}"
     if not set(DOCKER_PREREQUISITES).issubset(installed):
@@ -123,13 +115,28 @@ def install() -> None:
         enabled=True,
     )
 
-    for operator in operators:
-        server.user(
-            name=f"Grant {operator} access to Docker Engine",
-            user=operator,
-            groups=["docker"],
-            append=True,
+    # Read the login identity without the sudo used for installation.
+    login_uid, login_user = host.get_fact(
+        Command, command="id -u && id -un", _sudo=False
+    ).splitlines()
+    if login_uid == "0":
+        return
+    # The package creates the docker group on first install.
+    docker_group = host.get_fact(
+        Command, command='getent group docker || test "$?" -eq 2', _sudo=False
+    )
+    if docker_group:
+        docker_gid = docker_group.split(":")[2]
+        login_gids = host.get_fact(
+            Command, command=f"id -G -- {quote(login_user)}", _sudo=False
         )
+        if docker_gid in login_gids.split():
+            return
+
+    server.shell(
+        name=f"Grant {login_user} access to Docker Engine",
+        commands=join(["usermod", "-aG", "docker", "--", login_user]),
+    )
 
 
 def build_upgrade_command() -> str:

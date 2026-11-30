@@ -38,19 +38,69 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("distribution", "release_meta", "architecture", "suite"),
+    (
+        "distribution",
+        "release_meta",
+        "architecture",
+        "suite",
+        "identity",
+        "login_gids",
+        "docker_group",
+        "operator",
+    ),
     [
-        ("Debian", {"VERSION_CODENAME": "bookworm"}, "amd64", "bookworm"),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "31041",
+            "docker:x:31042:",
+            "example-operator",
+        ),
         (
             "Ubuntu",
             {"VERSION_CODENAME": "example", "UBUNTU_CODENAME": "noble"},
             "arm64",
             "noble",
+            "0\nroot",
+            "0",
+            None,
+            None,
+        ),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "100 31042",
+            "docker:x:31042:example-operator",
+            None,
+        ),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "100",
+            None,
+            "example-operator",
         ),
     ],
 )
-def test_install_uses_the_official_apt_source_without_package_removals(
-    monkeypatch, distribution, release_meta, architecture, suite
+def test_install_configures_official_packages_and_login_access(
+    monkeypatch,
+    distribution,
+    release_meta,
+    architecture,
+    suite,
+    identity,
+    login_gids,
+    docker_group,
+    operator,
 ):
     facts = {
         docker.LinuxDistribution: {"name": distribution, "release_meta": release_meta},
@@ -58,12 +108,21 @@ def test_install_uses_the_official_apt_source_without_package_removals(
         docker.DebPackages: {},
         docker.File: None,
     }
-    monkeypatch.setattr(
-        docker,
-        "host",
-        SimpleNamespace(data={}, get_fact=lambda fact, **kwargs: facts[fact]),
-    )
-    packages, source, download = Mock(), Mock(), Mock()
+
+    def get_fact(fact, **kwargs):
+        if fact is docker.Command:
+            assert kwargs["_sudo"] is False
+            if kwargs["command"] == "id -u && id -un":
+                return identity
+            if kwargs["command"].startswith("getent group docker"):
+                return docker_group
+            assert kwargs["command"] == "id -G -- example-operator"
+            return login_gids
+        return facts[fact]
+
+    monkeypatch.setattr(docker, "host", SimpleNamespace(get_fact=get_fact))
+    packages, source, download, user = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(docker.server, "shell", user)
     monkeypatch.setattr(docker.apt, "packages", packages)
     monkeypatch.setattr(docker.apt, "sources_file", source)
     monkeypatch.setattr(docker.files, "directory", Mock())
@@ -88,6 +147,12 @@ def test_install_uses_the_official_apt_source_without_package_removals(
     assert set(prerequisites["packages"]) == {"ca-certificates", "curl"}
     assert "docker-compose-plugin" in install["packages"]
     assert install["update"] is True
+    if operator is None:
+        user.assert_not_called()
+    else:
+        user.assert_called_once()
+        args = user.call_args.kwargs
+        assert args["commands"] == f"usermod -aG docker -- {operator}"
 
 
 def test_install_rejects_distribution_compose_before_any_apt_operation(monkeypatch):
@@ -136,6 +201,7 @@ def test_reapply_downloads_the_key_only_when_needed(
         docker.DebArch: "amd64",
         docker.DebPackages: installed,
         docker.File: {"user": key_owner},
+        docker.Command: "0\nroot",
     }
     monkeypatch.setattr(
         docker,

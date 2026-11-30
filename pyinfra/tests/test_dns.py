@@ -1,21 +1,12 @@
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 from pyinfra.api.exceptions import DeployError
 
 from tasks import dns
-
-PROBES = ("public.example", "metadata.example", "node.example")
-
-
-@pytest.mark.parametrize(
-    "names", [(), ("a; reboot",), ("-bad.example",), ("a..b",), ("a.",), (None,)]
-)
-def test_invalid_probe_names_stop_before_entering_a_root_command(names) -> None:
-    with pytest.raises(ValueError, match="valid hostnames"):
-        dns.dns_probe_names(names)
 
 
 @pytest.mark.parametrize(
@@ -44,7 +35,7 @@ def test_unmanaged_or_converged_hosts_have_no_operations(
         dns,
         "host",
         SimpleNamespace(
-            data=SimpleNamespace(manage_resolved_dns=managed, dns_probe_names=PROBES),
+            data=SimpleNamespace(manage_resolved_dns=managed),
             get_fact=lambda *a, **kw: "configured" if configured else "",
         ),
     )
@@ -73,7 +64,7 @@ def test_prerequisites_and_transport_are_checked_before_mutations(
         dns,
         "host",
         SimpleNamespace(
-            data=SimpleNamespace(manage_resolved_dns=True, dns_probe_names=PROBES),
+            data=SimpleNamespace(manage_resolved_dns=True),
             get_fact=fact,
         ),
     )
@@ -106,6 +97,7 @@ def dns_world(tmp_path):
     original_backup = root / "etc/resolv.pre-tailscale-backup.conf"
     original_backup.symlink_to(upstream)
     (root / "sys/class/net/tailscale0/ifindex").write_text("3\n")
+    (root / "magic_dns_name").write_text("vm-1.tailnet.example.\n")
     tools = tmp_path / "bin"
     tools.mkdir()
     scripts = {
@@ -126,10 +118,48 @@ esac
 if test -f "$ROOT/configured"; then echo 'a(iay) 1 2 4 100 100 100 100';
 else echo 'a(iay) 0'; fi
 """,
-        "tailscale": "exit 0\n",
+        "tailscale": """\
+case "$1" in
+  wait) test -f "$ROOT/configured" ;;
+  status)
+    name=$(cat "$ROOT/magic_dns_name")
+    printf '{"BackendState":"Running","CurrentTailnet":{"MagicDNSEnabled":true},'
+    printf '"Self":{"DNSName":"%s","TailscaleIPs":["fd00::4","100.64.0.4"]}}\\n' "$name"
+    ;;
+  *) exit 99 ;;
+esac
+""",
         "docker": "exit 99\n",
-        "getent": "exit 0\n",
-        "resolvectl": 'if test -f "$ROOT/fail_dns"; then exit 1; fi\n',
+        "getent": """\
+for name; do :; done
+case "$name" in
+  deb.debian.org|metadata.google.internal) ;;
+  "$(cat "$ROOT/magic_dns_name")") echo '100.64.0.4 STREAM' ;;
+  *) exit 99 ;;
+esac
+""",
+        "resolvectl": """\
+for name; do :; done
+case "$name" in
+  deb.debian.org) ;;
+  metadata.google.internal)
+    address=169.254.169.254
+    case " $* " in
+      *" --synthesize=no "*)
+        test ! -f "$ROOT/metadata_refused" || exit 1
+        if test -f "$ROOT/metadata_wrong_ip"; then address=192.0.2.17; fi ;;
+    esac
+    echo "$name IN A $address" ;;
+  "$(cat "$ROOT/magic_dns_name")")
+    test ! -f "$ROOT/fail_dns" || exit 1
+    address=100.64.0.4 link=tailscale0
+    if test -f "$ROOT/wrong_address"; then address=100.64.0.5; fi
+    if test -f "$ROOT/wrong_link"; then link=eth0; fi
+    printf '%s IN A %s -- link: %s\\n' "$name" "$address" "$link"
+    ;;
+  *) exit 99 ;;
+esac
+""",
         "sleep": "exit 0\n",
         "ln": """\
 if test -f "$ROOT/fail_link"; then exit 1; fi
@@ -141,7 +171,7 @@ exec /usr/bin/ln "$@"
         f.write_text('#!/bin/sh\necho "' + name + ' $*" >> "$ROOT/log"\n' + body)
         f.chmod(0o700)
 
-    def run(command):
+    def run(command, *, isolated_path=False):
         for path in [
             "/etc/resolv.pre-tailscale-backup.conf",
             "/etc/resolv.conf",
@@ -150,7 +180,8 @@ exec /usr/bin/ln "$@"
             "/sys/class/net/tailscale0/ifindex",
         ]:
             command = command.replace(path, str(root) + path)
-        env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "ROOT": str(root)}
+        path = str(tools) if isolated_path else f"{tools}:{os.environ['PATH']}"
+        env = {**os.environ, "PATH": path, "ROOT": str(root)}
         return subprocess.run(
             ["/bin/sh", "-ec", command], env=env, text=True, capture_output=True
         )
@@ -158,15 +189,27 @@ exec /usr/bin/ln "$@"
     return root, resolver, original_backup, run
 
 
+def test_missing_python_stops_preflight(dns_world) -> None:
+    root, _, _, run = dns_world
+    tools = root.parent / "bin"
+    for name in ("awk", "timeout"):
+        (tools / name).symlink_to(f"/usr/bin/{name}")
+    (root / "configured").touch()
+
+    assert run(dns.PREREQUISITES, isolated_path=True).stdout == ""
+    (tools / "python3").symlink_to(sys.executable)
+    assert run(dns.PREREQUISITES, isolated_path=True).stdout == "ready"
+
+
 def test_generated_migration_preserves_data_and_converges(dns_world) -> None:
     root, resolver, _, run = dns_world
     assert run(dns.DNS_STATE_COMMAND).stdout == ""
-    result = run(dns.build_dns_migration(PROBES))
+    result = run(dns.build_dns_migration())
     assert result.returncode == 0, result.stderr
     assert resolver.is_symlink()
     assert resolver.read_text() == "nameserver 127.0.0.53\n"
     assert run(dns.DNS_STATE_COMMAND).stdout == "configured"
-    assert run(dns.build_dns_verification(PROBES)).returncode == 0
+    assert run(dns.build_dns_verification()).returncode == 0
     backups = list((root / "var/backups").glob("homelab-dns.*"))
     assert len(backups) == 1
     assert (backups[0] / "resolv.conf").read_text().startswith("# tailscale")
@@ -176,7 +219,9 @@ def test_generated_migration_preserves_data_and_converges(dns_world) -> None:
     assert "docker" not in commands
 
 
-@pytest.mark.parametrize("failure", ["fail_link", "fail_dns"])
+@pytest.mark.parametrize(
+    "failure", ["fail_link", "fail_dns", "metadata_refused", "metadata_wrong_ip"]
+)
 def test_failed_promotion_or_dns_verification_restores_original_files(
     dns_world, failure
 ) -> None:
@@ -184,7 +229,7 @@ def test_failed_promotion_or_dns_verification_restores_original_files(
     original = resolver.read_bytes()
     link_target = os.readlink(original_backup)
     (root / failure).touch()
-    result = run(dns.build_dns_migration(PROBES))
+    result = run(dns.build_dns_migration())
     assert result.returncode != 0
     assert "restoration attempted" in result.stderr
     assert not resolver.is_symlink()
@@ -193,12 +238,38 @@ def test_failed_promotion_or_dns_verification_restores_original_files(
     assert (root / "configured").exists()
 
 
+def test_verification_discovers_the_current_magic_dns_name(dns_world) -> None:
+    root, _, _, run = dns_world
+    assert run(dns.build_dns_migration()).returncode == 0
+    (root / "magic_dns_name").write_text("replacement.other-tailnet.example.\n")
+
+    result = run(dns.build_dns_verification())
+
+    assert result.returncode == 0, result.stderr
+    assert "dns_ok=MagicDNS" in result.stdout
+    assert "replacement.other-tailnet.example." not in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["wrong_address", "wrong_link"])
+def test_verification_requires_the_expected_magic_dns_address_and_link(
+    dns_world, failure
+) -> None:
+    root, _, _, run = dns_world
+    assert run(dns.build_dns_migration()).returncode == 0
+    (root / failure).touch()
+
+    result = run(dns.build_dns_verification())
+
+    assert result.returncode != 0
+    assert "resolved did not return the node's IPv4 via tailscale0" in result.stderr
+
+
 def test_verification_rejects_wrong_stub_even_when_queries_would_pass(
     dns_world,
 ) -> None:
     root, _, _, run = dns_world
     (root / "configured").touch()
-    result = run(dns.build_dns_verification(PROBES))
+    result = run(dns.build_dns_verification())
     assert result.returncode != 0
     if (root / "log").exists():
         assert "getent" not in (root / "log").read_text()
@@ -210,10 +281,10 @@ def test_each_required_service_must_be_active_and_enabled(
     dns_world, service, check
 ) -> None:
     root, _, _, run = dns_world
-    assert run(dns.build_dns_migration(PROBES)).returncode == 0
+    assert run(dns.build_dns_migration()).returncode == 0
     (root / f"{check}-{service}").touch()
     assert run(dns.DNS_STATE_COMMAND).stdout == ""
-    assert run(dns.build_dns_verification(PROBES)).returncode != 0
+    assert run(dns.build_dns_verification()).returncode != 0
 
 
 def test_partial_stub_migration_still_requires_tailscale_registration(

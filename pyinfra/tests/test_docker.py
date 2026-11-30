@@ -38,7 +38,15 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("distribution", "release_meta", "architecture", "suite", "identity", "operator"),
+    (
+        "distribution",
+        "release_meta",
+        "architecture",
+        "suite",
+        "identity",
+        "groups",
+        "operator",
+    ),
     [
         (
             "Debian",
@@ -46,6 +54,7 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
             "amd64",
             "bookworm",
             "1001\nexample-operator",
+            "users",
             "example-operator",
         ),
         (
@@ -54,12 +63,29 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
             "arm64",
             "noble",
             "0\nroot",
+            "root",
+            None,
+        ),
+        (
+            "Debian",
+            {"VERSION_CODENAME": "bookworm"},
+            "amd64",
+            "bookworm",
+            "1001\nexample-operator",
+            "users docker",
             None,
         ),
     ],
 )
 def test_install_configures_official_packages_and_login_access(
-    monkeypatch, distribution, release_meta, architecture, suite, identity, operator
+    monkeypatch,
+    distribution,
+    release_meta,
+    architecture,
+    suite,
+    identity,
+    groups,
+    operator,
 ):
     facts = {
         docker.LinuxDistribution: {"name": distribution, "release_meta": release_meta},
@@ -70,12 +96,15 @@ def test_install_configures_official_packages_and_login_access(
 
     def get_fact(fact, **kwargs):
         if fact is docker.Command:
-            return identity if kwargs.get("_sudo") is False else "0\nroot"
+            assert kwargs["_sudo"] is False
+            if kwargs["command"].startswith("id -Gn"):
+                return groups
+            return identity
         return facts[fact]
 
     monkeypatch.setattr(docker, "host", SimpleNamespace(get_fact=get_fact))
     packages, source, download, user = Mock(), Mock(), Mock(), Mock()
-    monkeypatch.setattr(docker.server, "user", user)
+    monkeypatch.setattr(docker.server, "shell", user)
     monkeypatch.setattr(docker.apt, "packages", packages)
     monkeypatch.setattr(docker.apt, "sources_file", source)
     monkeypatch.setattr(docker.files, "directory", Mock())
@@ -105,9 +134,7 @@ def test_install_configures_official_packages_and_login_access(
     else:
         user.assert_called_once()
         args = user.call_args.kwargs
-        assert args["user"] == operator
-        assert args["groups"] == ["docker"]
-        assert args["append"] is True
+        assert args["commands"] == f"usermod -aG docker -- {operator}"
 
 
 def test_install_rejects_distribution_compose_before_any_apt_operation(monkeypatch):

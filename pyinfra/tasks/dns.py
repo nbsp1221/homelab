@@ -28,11 +28,13 @@ DNS_READY = dedent(
 DNS_STATE_COMMAND = f"if {DNS_READY}; then printf configured; fi"
 PREREQUISITES = dedent(
     f"""\
+    for tool in busctl getent python3 resolvectl timeout awk; do
+      command -v "$tool" >/dev/null || exit 0
+    done
     if test -r {STUB_PATH} && test -r {RESOLV_PATH} &&
       ! test -d {RESOLV_PATH} &&
       systemctl is-enabled --quiet systemd-resolved &&
       systemctl is-enabled --quiet tailscaled &&
-      command -v busctl getent python3 resolvectl timeout >/dev/null &&
       tailscale wait --help >/dev/null 2>&1; then printf ready; fi
     """
 )
@@ -108,11 +110,22 @@ def build_dns_verification() -> str:
           echo 'DNS must use the resolved stub and Tailscale link DNS' >&2
           exit 1
         fi
-        for name in deb.debian.org metadata.google.internal; do
-          timeout 10 getent ahostsv4 "$name" >/dev/null
-          timeout 10 resolvectl query --cache=no --type=A "$name" >/dev/null
-          printf 'dns_ok=%s\\n' "$name"
-        done
+        timeout 10 getent ahostsv4 deb.debian.org >/dev/null
+        timeout 10 resolvectl query --cache=no --type=A deb.debian.org >/dev/null
+        echo dns_ok=deb.debian.org
+
+        timeout 10 getent ahostsv4 metadata.google.internal >/dev/null
+        metadata=$(LC_ALL=C timeout 10 resolvectl query --cache=no --synthesize=no \\
+          --protocol=dns --type=A metadata.google.internal)
+        if ! printf '%s\\n' "$metadata" | awk '
+          $2 == "IN" && $3 == "A" && $4 == "169.254.169.254" {{ found=1 }}
+          END {{ exit !found }}
+        '; then
+          echo 'GCP metadata DNS did not return the metadata IPv4 address' >&2
+          exit 1
+        fi
+        echo dns_ok=metadata.google.internal
+
         LC_ALL=C python3 -c {magic_dns_check}
         """
     )

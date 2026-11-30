@@ -1,4 +1,4 @@
-from shlex import join
+from shlex import join, quote
 
 from pyinfra import host
 from pyinfra.api import deploy
@@ -119,12 +119,15 @@ def install() -> None:
     login_uid, login_user = host.get_fact(
         Command, command="id -u && id -un", _sudo=False
     ).splitlines()
-    if login_uid != "0":
-        server.user(
+    if login_uid == "0":
+        return
+    groups = host.get_fact(
+        Command, command=f"id -Gn -- {quote(login_user)}", _sudo=False
+    )
+    if "docker" not in groups.split():
+        server.shell(
             name=f"Grant {login_user} access to Docker Engine",
-            user=login_user,
-            groups=["docker"],
-            append=True,
+            commands=join(["usermod", "-aG", "docker", "--", login_user]),
         )
 
 

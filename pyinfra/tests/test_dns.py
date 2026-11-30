@@ -140,7 +140,15 @@ esac
         "resolvectl": """\
 for name; do :; done
 case "$name" in
-  deb.debian.org|metadata.google.internal) ;;
+  deb.debian.org) ;;
+  metadata.google.internal)
+    address=169.254.169.254
+    case " $* " in
+      *" --synthesize=no "*)
+        test ! -f "$ROOT/metadata_refused" || exit 1
+        if test -f "$ROOT/metadata_wrong_ip"; then address=192.0.2.17; fi ;;
+    esac
+    echo "$name IN A $address" ;;
   "$(cat "$ROOT/magic_dns_name")")
     test ! -f "$ROOT/fail_dns" || exit 1
     address=100.64.0.4 link=tailscale0
@@ -162,7 +170,7 @@ exec /usr/bin/ln "$@"
         f.write_text('#!/bin/sh\necho "' + name + ' $*" >> "$ROOT/log"\n' + body)
         f.chmod(0o700)
 
-    def run(command):
+    def run(command, *, isolated_path=False):
         for path in [
             "/etc/resolv.pre-tailscale-backup.conf",
             "/etc/resolv.conf",
@@ -171,12 +179,25 @@ exec /usr/bin/ln "$@"
             "/sys/class/net/tailscale0/ifindex",
         ]:
             command = command.replace(path, str(root) + path)
-        env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "ROOT": str(root)}
+        path = str(tools) if isolated_path else f"{tools}:{os.environ['PATH']}"
+        env = {**os.environ, "PATH": path, "ROOT": str(root)}
         return subprocess.run(
             ["/bin/sh", "-ec", command], env=env, text=True, capture_output=True
         )
 
     return root, resolver, original_backup, run
+
+
+def test_missing_python_stops_preflight(dns_world) -> None:
+    root, _, _, run = dns_world
+    tools = root.parent / "bin"
+    for name in ("awk", "timeout"):
+        (tools / name).symlink_to(f"/usr/bin/{name}")
+    (root / "configured").touch()
+
+    assert run(dns.PREREQUISITES, isolated_path=True).stdout == ""
+    (tools / "python3").symlink_to("/usr/bin/python3")
+    assert run(dns.PREREQUISITES, isolated_path=True).stdout == "ready"
 
 
 def test_generated_migration_preserves_data_and_converges(dns_world) -> None:
@@ -197,7 +218,9 @@ def test_generated_migration_preserves_data_and_converges(dns_world) -> None:
     assert "docker" not in commands
 
 
-@pytest.mark.parametrize("failure", ["fail_link", "fail_dns"])
+@pytest.mark.parametrize(
+    "failure", ["fail_link", "fail_dns", "metadata_refused", "metadata_wrong_ip"]
+)
 def test_failed_promotion_or_dns_verification_restores_original_files(
     dns_world, failure
 ) -> None:

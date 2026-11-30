@@ -16,7 +16,7 @@ The migration briefly stops Tailscale. **Run it through an independent GCP IAP S
 
 Configure the IAP alias and Google credentials on the controller. Add the independently verified host key to the alias's `UserKnownHostsFile` under its configured `HostName`. Paramiko checks the effective hostname. An OpenSSH `HostKeyAlias` entry alone does not supply that mapping.
 
-Before running this procedure, enable Tailscale and systemd-resolved on the target, enroll it in a tailnet with MagicDNS enabled, and confirm that it has a Tailscale IPv4 address. The target needs the resolver files and the `busctl`, `getent`, `python3`, `resolvectl`, `timeout`, and `tailscale wait` commands.
+Before running this procedure, enable Tailscale and systemd-resolved on the target, enroll it in a tailnet with MagicDNS enabled, and confirm that it has a Tailscale IPv4 address. The target needs the resolver files and the `busctl`, `getent`, `python3`, `resolvectl`, `timeout`, `awk`, and `tailscale wait` commands.
 
 ## Preview and apply
 
@@ -43,7 +43,7 @@ uv run pyinfra inventory.py tasks.dns.verify_dns \
   --limit gcp-01 --serial --yes
 ```
 
-DNS verification requires the stub link, both enabled/running services and Tailscale link DNS. It checks `deb.debian.org` and `metadata.google.internal` through `getent` and `resolvectl`. For MagicDNS, it reads the target's own fully qualified name and Tailscale IPv4 from `tailscale status --json --peers=false`. Both resolvers must return that IPv4. `resolvectl` must answer through `tailscale0` with its local cache and synthetic answers disabled. This works without a controller-side probe list or a second device. Check the HTTPS endpoints separately using the [Caddy operating procedure](../compose/caddy-gcp/README.md#verify).
+DNS verification requires the stub link, both enabled/running services and Tailscale link DNS. It checks `deb.debian.org` and `metadata.google.internal` through `getent` and `resolvectl`. The metadata DNS query disables local synthesis and requires the Google metadata IPv4 address. For MagicDNS, it reads the target's own fully qualified name and Tailscale IPv4 from `tailscale status --json --peers=false`. Both resolvers must return that IPv4. `resolvectl` must answer through `tailscale0` with its local cache and synthetic answers disabled. This works without a controller-side probe list or a second device. Check the HTTPS endpoints separately using the [Caddy operating procedure](../compose/caddy-gcp/README.md#verify).
 
 Run `tasks.dns.configure_dns` again after a successful apply; it should plan zero operations and avoid another Tailscale restart. The baseline leaves DNS migration to this dedicated IAP procedure.
 

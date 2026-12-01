@@ -32,6 +32,19 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Validate Beszel host overrides
+        env:
+          BESZEL_HUB_URL: https://hub.example.invalid
+          BESZEL_AGENT_KEY: fixture
+          BESZEL_AGENT_TOKEN: fixture
+        run: |
+          for override in hosts/*/beszel-agent/compose.override.yaml; do
+            docker compose -f stacks/beszel-agent/compose.yaml -f "$override" config --format json |
+              jq -e 'if .services["beszel-socket-proxy"] then
+                all(.services["beszel-agent"].volumes[]; .source != "/var/run/docker.sock" and .target != "/var/run/docker.sock")
+              else true end' >/dev/null
+          done
+
   pyinfra:
     name: pyinfra
     runs-on: ubuntu-latest

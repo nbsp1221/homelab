@@ -6,4 +6,6 @@ Use [example.json](example.json) as a template and replace its sample stack path
 
 For a stack with a local build context or other repository-relative files, set `"syncDirectory": true` in its sync entry. For example, [Bifrost](../../stacks/bifrost/) needs its Dockerfile and patches copied with the Compose file.
 
+For hardware-specific Beszel deployments, set **Compose Override File** to the matching [host override](../../hosts/) after import. Arcane 3.1.1's JSON importer does not restore this field. Leave **Sync Files** off for these projects.
+
 Keep credentials and service environment files outside Git. Bootstrap [Arcane Manager](../../stacks/arcane/README.md#install) with Compose and each remote [Arcane Agent](../../stacks/arcane-agent/README.md#install) with its dedicated pyinfra task.

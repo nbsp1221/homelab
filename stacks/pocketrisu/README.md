@@ -5,7 +5,7 @@
 ## Deployment
 
 - Compose project and container: `pocketrisu`.
-- Image: `ghcr.io/pocketrisu/pocketrisu:v1.17.0`.
+- Image: `ghcr.io/pocketrisu/pocketrisu:v1.18.0`.
 - Volume: `pocketrisu-data` mounted at `/app/save`. Compose derives the Docker volume name `pocketrisu_pocketrisu-data` from the project name and volume key. Keep the project name when updating to reuse the same volume.
 - The external Docker network `caddy-network` must exist. Configure your HTTPS reverse proxy on that network to forward to `pocketrisu:6001`. Compose publishes no host port.
 
@@ -66,4 +66,4 @@ In the browser, verify sign-in, access to saved characters and chats, and a new 
 
 ## Upstream references
 
-- [PocketRisu v1.17.0 release notes](https://github.com/PocketRisu/PocketRisu/releases/tag/v1.17.0)
+- [PocketRisu v1.18.0 release notes](https://github.com/PocketRisu/PocketRisu/releases/tag/v1.18.0)

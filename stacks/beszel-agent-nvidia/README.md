@@ -28,18 +28,11 @@ Use [`.env.example`](.env.example) to set filesystem, SMART device, sensor, syst
 
 ## Arcane Git Sync
 
-Create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project) on the Agent that has the NVIDIA devices. Use `beszel-agent-nvidia` as the sync and Compose project name and `stacks/beszel-agent-nvidia/compose.yaml` as the Compose File Path. Set the variables from `.env.example` in the sync environment. Turn off the previous controller's automatic deployment for this project before saving. After deploying, check that GPU, filesystem, SMART, and Docker metrics continue to update in the Hub.
-
-Before syncing, register `BESZEL_AGENT_TOKEN` as an Arcane Secret scoped to this Agent, with container-wide injection off. Follow the [standard agent's token setup and migration](../beszel-agent/README.md#arcane-git-sync) and keep the existing Hub registration and data volume.
+Follow the [standard agent's token setup and migration](../beszel-agent/README.md#arcane-git-sync), including the target Agent's variable sync check before rollout. Use `beszel-agent-nvidia` as the sync and project name and `stacks/beszel-agent-nvidia/compose.yaml` as the Compose File Path. Supply the NVIDIA host settings from `.env.example` in the sync environment. After deployment, verify GPU, filesystem, SMART, and Docker metrics in the Hub.
 
 ## Manual deployment
 
-```bash
-cd stacks/beszel-agent-nvidia
-cp .env.example .env
-# Set the host values and BESZEL_AGENT_TOKEN in .env. Prepare the extra filesystem directory.
-docker compose up -d
-```
+In the stack directory, create a new `.env` with `install -m 0600 .env.example .env`. For an existing `.env`, run `chmod 600 .env` and keep its contents. Set the host values and `BESZEL_AGENT_TOKEN`, prepare the extra filesystem directory, then run `docker compose up -d`.
 
 ## Environment Variables
 

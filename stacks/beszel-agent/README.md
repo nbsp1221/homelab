@@ -8,11 +8,13 @@ Container monitoring uses a direct Docker socket mount. The `:ro` mount protects
 
 ## Arcane Git Sync
 
-Create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project) on the remote Agent that runs Beszel. Set the sync and Compose project name to `beszel-agent` and the Compose File Path to `stacks/beszel-agent/compose.yaml`. Supply `BESZEL_HUB_URL` and `BESZEL_AGENT_KEY` in the sync environment. The first pull runs when you save the sync. Turn off the previous controller's automatic deployment for this project before saving.
+1. Under **Projects → Variables**, create `BESZEL_AGENT_TOKEN` with the existing system's token, or issue one with **Add System** in Beszel for a new host. Select only the target Agent, enable **Secret**, and leave **Inject into all containers** off. Keep this variable out of the sync environment and project `.env`, which override the Agent-scoped value.
+2. Wait for the target Agent to report `synced` for variable delivery (`arcane-cli variables sync --status`). For an existing automatic Pull sync, do this before publishing the Compose change. Keep its current Hub registration and data volume.
+3. For a new sync, select the target Agent and create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project). Use `beszel-agent` as the sync and project name and `stacks/beszel-agent/compose.yaml` as the Compose File Path. Set `BESZEL_HUB_URL` and `BESZEL_AGENT_KEY` in the sync environment. Saving starts the first pull. When adopting a project, turn off the previous controller's automatic deployment first.
 
-Before the first sync, create `BESZEL_AGENT_TOKEN` under **Projects → Variables** in Arcane. Use the existing system's token, or issue one with **Add System** in Beszel for a new host. Select only the target Agent, enable **Secret**, and leave **Inject into all containers** off. The Compose file passes this value to Beszel as `TOKEN`. Leave the token out of the sync's Environment Variables and project `.env`, which take precedence over the Agent-scoped variable.
+Compose supplies the registration token to Beszel through `TOKEN_FILE`. The new secret path makes Compose recreate the Agent when migrating from the legacy host file. Remove that file only after fresh metrics reach the existing system in the Hub. For later token rotations, wait for the new value to sync and deploy the project with **Force recreate** so the container receives the updated secret.
 
-When migrating, keep the existing system registration and data volume. After the updated Agent reports fresh metrics, you can remove its old token file. For manual Compose deployments, supply the token in the shell or a private project `.env`.
+For manual deployments, set the token in the shell or a private project `.env`. Create a new file with `install -m 0600 .env.example .env`. If one already exists, run `chmod 600 .env` before editing it.
 
 ## Verify
 

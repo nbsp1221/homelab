@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
     environment:
       KEY: ${BESZEL_AGENT_KEY:?}
-      TOKEN: ${BESZEL_AGENT_TOKEN:?Set BESZEL_AGENT_TOKEN}
+      TOKEN_FILE: /run/secrets/beszel_registration
       HUB_URL: ${BESZEL_HUB_URL:?}
       DISABLE_SSH: "true"
       FILESYSTEM: ${BESZEL_FILESYSTEM:?Set BESZEL_FILESYSTEM}
@@ -20,6 +20,8 @@ services:
       SMART_DEVICES: ${BESZEL_SMART_DEVICES:?Set BESZEL_SMART_DEVICES}
       DOCKER_HOST: tcp://127.0.0.1:2375
       SERVICE_PATTERNS: ${BESZEL_SERVICE_PATTERNS:-}
+    secrets:
+      - beszel_registration
     network_mode: host # composelint-disable-line no-host-network -- host interface metrics require it; SSH is disabled
     volumes:
       - beszel-agent-data:/var/lib/beszel-agent
@@ -69,3 +71,8 @@ services:
 
 volumes:
   beszel-agent-data:
+
+secrets:
+  beszel_registration:
+    # Select the variable name only when populated so Compose rejects an empty source.
+    environment: ${BESZEL_AGENT_TOKEN:+BESZEL_AGENT_TOKEN}

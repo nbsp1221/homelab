@@ -44,7 +44,7 @@ docker network inspect caddy-network >/dev/null 2>&1 || docker network create ca
 
 ## Infrastructure Automation
 
-Run [pyinfra](pyinfra/README.md) from a controller with SSH access to configure the GCP and OCI Linux baseline or install Docker on the mini server. Use Compose for [Caddy](compose/caddy-gcp/README.md) and [Arcane Manager](stacks/arcane/README.md). Bootstrap remote hosts with the [Agent task](stacks/arcane-agent/README.md#install). Use [Arcane Git Pull](arcane/syncs/README.md) for routine application updates.
+Run [pyinfra](pyinfra/README.md) from a controller with SSH access to configure host packages on the home servers, apply the cloud baseline, or install Docker on the mini server. Use Compose for [Caddy](compose/caddy-gcp/README.md) and [Arcane Manager](stacks/arcane/README.md). Bootstrap remote hosts with the [Agent task](stacks/arcane-agent/README.md#install). Use [Arcane Git Pull](arcane/syncs/README.md) for routine application updates.
 
 ## Testing
 

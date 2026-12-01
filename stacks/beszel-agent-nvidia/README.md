@@ -22,7 +22,7 @@ Use [`.env.example`](.env.example) to set filesystem, SMART device, sensor, syst
 ## Prerequisites
 
 - Docker Engine
-- Docker Compose v2
+- Docker Compose v2.8.0 or newer
 - NVIDIA GPU and NVIDIA Container Toolkit
 - HTTPS access to the Hub and a registration for this system in the Hub
 
@@ -33,6 +33,8 @@ Follow the [standard agent's token setup and migration](../beszel-agent/README.m
 ## Manual deployment
 
 In the stack directory, create a new `.env` with `install -m 0600 .env.example .env`. For an existing `.env`, run `chmod 600 .env` and keep its contents. Set the host values and `BESZEL_AGENT_TOKEN`, prepare the extra filesystem directory, then run `docker compose up -d`.
+
+After changing the token, run `docker compose up -d --force-recreate --no-deps beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
 
 ## Environment Variables
 

@@ -11,6 +11,7 @@ services:
     restart: unless-stopped
     environment:
       KEY: ${BESZEL_AGENT_KEY:?}
+      TOKEN: "" # Keep Agent-wide variables from overriding the registration file.
       TOKEN_FILE: /run/secrets/beszel_registration
       HUB_URL: ${BESZEL_HUB_URL:?}
       DISABLE_SSH: "true"

@@ -14,7 +14,11 @@ Container monitoring uses a direct Docker socket mount. The `:ro` mount protects
 
 Compose supplies the registration token to Beszel through `TOKEN_FILE`. The new secret path makes Compose recreate the Agent when migrating from the legacy host file. Remove that file only after fresh metrics reach the existing system in the Hub. For later token rotations, wait for the new value to sync and deploy the project with **Force recreate** so the container receives the updated secret.
 
-For manual deployments, set the token in the shell or a private project `.env`. Create a new file with `install -m 0600 .env.example .env`. If one already exists, run `chmod 600 .env` before editing it.
+## Manual deployment
+
+Use Docker Compose v2.8.0 or newer. Set the token in the shell or a private project `.env`. Create a new file with `install -m 0600 .env.example .env`. If one already exists, run `chmod 600 .env` before editing it.
+
+After changing the token, run `docker compose up -d --force-recreate --no-deps beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
 
 ## Verify
 

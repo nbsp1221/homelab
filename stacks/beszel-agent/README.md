@@ -18,7 +18,7 @@ Compose supplies the registration token to Beszel through `TOKEN_FILE`. The new 
 
 Use Docker Compose v2.8.0 or newer. Set the token in the shell or a private project `.env`. Create a new file with `install -m 0600 .env.example .env`. If one already exists, run `chmod 600 .env` before editing it.
 
-After changing the token, run `docker compose up -d --force-recreate --no-deps beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
+After changing the token, run `docker compose up -d --force-recreate beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
 
 ## Verify
 
@@ -26,7 +26,9 @@ Check that the Hub receives fresh host and Docker metrics. Keep the `beszel-agen
 
 ## Local validation
 
+Run from the stack directory with your configured local `.env`.
+
 ```bash
-BESZEL_AGENT_KEY=placeholder BESZEL_AGENT_TOKEN=placeholder docker compose --env-file .env.example config --quiet
+docker compose config --quiet
 pnpm lint:compose
 ```

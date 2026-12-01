@@ -34,7 +34,7 @@ Follow the [standard agent's token setup and migration](../beszel-agent/README.m
 
 In the stack directory, create a new `.env` with `install -m 0600 .env.example .env`. For an existing `.env`, run `chmod 600 .env` and keep its contents. Set the host values and `BESZEL_AGENT_TOKEN`, prepare the extra filesystem directory, then run `docker compose up -d`.
 
-After changing the token, run `docker compose up -d --force-recreate --no-deps beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
+After changing the token, run `docker compose up -d --force-recreate beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
 
 ## Environment Variables
 
@@ -77,10 +77,10 @@ docker compose down
 
 ## Verification
 
-Validate the stack file:
+Validate the stack with your configured local `.env`.
 
 ```bash
-BESZEL_AGENT_KEY=placeholder BESZEL_AGENT_TOKEN=placeholder docker compose --env-file .env.example config --quiet
+docker compose config --quiet
 ```
 
 Check agent health:

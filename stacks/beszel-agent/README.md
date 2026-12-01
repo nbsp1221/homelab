@@ -8,9 +8,11 @@ Container monitoring uses a direct Docker socket mount. The `:ro` mount protects
 
 ## Arcane Git Sync
 
-Create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project) on the remote Agent that runs Beszel. Set the sync and Compose project name to `beszel-agent` and the Compose File Path to `stacks/beszel-agent/compose.yaml`. Supply `BESZEL_HUB_URL`, `BESZEL_AGENT_KEY`, and `BESZEL_AGENT_TOKEN_PATH` in the sync environment. The first pull runs when you save the sync. Turn off the previous controller's automatic deployment for this project before saving.
+Create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project) on the remote Agent that runs Beszel. Set the sync and Compose project name to `beszel-agent` and the Compose File Path to `stacks/beszel-agent/compose.yaml`. Supply `BESZEL_HUB_URL` and `BESZEL_AGENT_KEY` in the sync environment. The first pull runs when you save the sync. Turn off the previous controller's automatic deployment for this project before saving.
 
-For an existing agent, reuse its Hub registration and point `BESZEL_AGENT_TOKEN_PATH` at the current token file on the target host. For a new agent, register it with **Add System** in Beszel and store its token as one line in a private file with mode `0600`. Arcane receives the path, and Beszel reads the token from the Compose secret through `TOKEN_FILE`. For manual deployment, set the same variables in a local `.env` beside `compose.yaml` and run `docker compose up -d`.
+Before the first sync, create `BESZEL_AGENT_TOKEN` under **Projects → Variables** in Arcane. Use the existing system's token, or issue one with **Add System** in Beszel for a new host. Select only the target Agent, enable **Secret**, and leave **Inject into all containers** off. The Compose file passes this value to Beszel as `TOKEN`. Leave the token out of the sync's Environment Variables and project `.env`, which take precedence over the Agent-scoped variable.
+
+When migrating, keep the existing system registration and data volume. After the updated Agent reports fresh metrics, you can remove its old token file. For manual Compose deployments, supply the token in the shell or a private project `.env`.
 
 ## Verify
 
@@ -19,6 +21,6 @@ Check that the Hub receives fresh host and Docker metrics. Keep the `beszel-agen
 ## Local validation
 
 ```bash
-BESZEL_AGENT_KEY=placeholder docker compose --env-file .env.example config --quiet
+BESZEL_AGENT_KEY=placeholder BESZEL_AGENT_TOKEN=placeholder docker compose --env-file .env.example config --quiet
 pnpm lint:compose
 ```

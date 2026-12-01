@@ -1,10 +1,13 @@
 from pyinfra.api import deploy
 from pyinfra.operations import apt, server
 
+from tasks import packages
+
 
 @deploy("Maintain host packages")
 def run() -> None:
     apt.update(name="Refresh APT package metadata", cache_time=0)
+    packages.install(refresh_index=False)
     apt.upgrade(name="Upgrade installed packages", auto_remove=False)
     server.shell(
         name="Remove unused packages and clean the APT cache",

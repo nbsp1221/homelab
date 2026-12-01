@@ -5,6 +5,7 @@ Personal homelab infrastructure and self-hosted services managed as code
 This repository contains mostly independent Docker Compose stacks for self-hosted services and tools for configuring Linux hosts.
 
 - [`stacks/`](stacks/) holds new stack definitions. Each stack starts with `README.md`, `.env.example`, and `compose.yaml`.
+- [`hosts/`](hosts/) holds Compose overrides for host hardware.
 - [`compose/`](compose/) holds existing stack definitions during the transition.
 - [`pyinfra/`](pyinfra/): host inventory, Docker installation, and infrastructure operations.
 - [`arcane/syncs/`](arcane/syncs/): per-environment Arcane Git Pull configuration.
@@ -43,7 +44,7 @@ docker network inspect caddy-network >/dev/null 2>&1 || docker network create ca
 
 ## Infrastructure Automation
 
-Run [pyinfra](pyinfra/README.md) from a controller with SSH access to configure the GCP and OCI Linux baseline or install Docker on the mini server. Use Compose for [Caddy](compose/caddy-gcp/README.md) and [Arcane Manager](stacks/arcane/README.md). Bootstrap remote hosts with the [Agent task](stacks/arcane-agent/README.md#install). Use [Arcane Git Pull](arcane/syncs/README.md) for routine application updates.
+Run [pyinfra](pyinfra/README.md) from a controller with SSH access to configure host packages on the home servers, apply the cloud baseline, or install Docker on the mini server. Use Compose for [Caddy](compose/caddy-gcp/README.md) and [Arcane Manager](stacks/arcane/README.md). Bootstrap remote hosts with the [Agent task](stacks/arcane-agent/README.md#install). Use [Arcane Git Pull](arcane/syncs/README.md) for routine application updates.
 
 ## Testing
 
@@ -95,7 +96,7 @@ docker compose down
 | Karakeep | [`karakeep/`](karakeep/) | Bookmark manager with full-text search and optional AI tagging/summaries. See `karakeep/README.md`. |
 | LiteLLM Proxy + Postgres | [`litellm/`](litellm/) | Standardized LLM proxy. See `litellm/README.md`. |
 | Beszel Hub | [`stacks/beszel-hub/`](stacks/beszel-hub/) | Host and Docker monitoring. |
-| Beszel Agent | [`stacks/beszel-agent/`](stacks/beszel-agent/) | Host and Docker metrics. See also the [NVIDIA variant](stacks/beszel-agent-nvidia/). |
+| Beszel Agent | [`stacks/beszel-agent/`](stacks/beszel-agent/) | Host and Docker metrics. Host overrides add SMART and NVIDIA monitoring. |
 | Bifrost AI Gateway | [`stacks/bifrost/`](stacks/bifrost/) | OpenAI-compatible AI gateway. |
 | PocketRisu | [`stacks/pocketrisu/`](stacks/pocketrisu/) | Self-hosted AI chat application. |
 | n8n | [`n8n/`](n8n/) | Workflow automation stack with Postgres and internal Redis for workflow shared state. See `n8n/README.md`. |

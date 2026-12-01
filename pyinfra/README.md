@@ -62,7 +62,7 @@ uv run pyinfra inventory.py tasks.audit.run \
   --limit gcp-01 --serial --yes
 ```
 
-Use `--limit cloud` to select the cloud hosts or a host alias to select just one. The baseline applies only to members of the `cloud` group.
+Use `--limit cloud` to select the cloud hosts or a host alias to select just one. The baseline installs the packages selected by each host group. The `home` group installs `smartmontools` for disk diagnostics with `sudo smartctl --scan`. The `cloud` group configures swap and Docker.
 
 ```bash
 uv run pyinfra inventory.py deploy.py \
@@ -76,7 +76,7 @@ uv run pyinfra inventory.py deploy.py \
   --limit gcp-01 --serial --yes
 ```
 
-Upgrade installed Docker packages or run general OS package maintenance:
+OS maintenance refreshes the APT index, installs the selected baseline packages, upgrades installed packages, and removes unused packages. Run either a Docker upgrade or general maintenance explicitly:
 
 ```bash
 uv run pyinfra inventory.py tasks.docker.upgrade \
@@ -85,7 +85,7 @@ uv run pyinfra inventory.py tasks.maintenance.run \
   --limit gcp-01 --serial --yes
 ```
 
-GCP DNS changes are a separate [IAP-guarded procedure](DNS.md). The baseline configures swap and installs Docker with its prerequisites.
+GCP DNS changes are a separate [IAP-guarded procedure](DNS.md).
 
 ### Preview Docker on the mini server
 

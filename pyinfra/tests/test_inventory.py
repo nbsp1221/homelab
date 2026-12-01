@@ -32,7 +32,7 @@ def test_inventory_resolves_group_defaults_and_host_overrides(
     assert host_data["swap_size_mb"] == 4096
 
 
-def test_cloud_baseline_leaves_home_targets_untouched(tmp_path):
+def test_home_baseline_installs_packages_without_cloud_operations(tmp_path):
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
         'cloud = ["@fake/cloud"]\n'
@@ -59,6 +59,6 @@ def test_cloud_baseline_leaves_home_targets_untouched(tmp_path):
     }
     assert connected == {"[@fake/main]", "[@fake/mini]"}
     assert "Detected changes" in output
-    assert "Configure baseline packages" not in output
+    assert "Install host baseline packages" in output
     assert "Configure swap file" not in output
     assert "Configure Docker Engine" not in output

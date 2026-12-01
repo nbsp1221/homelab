@@ -1,0 +1,31 @@
+from shlex import join
+
+from pyinfra import host
+from pyinfra.api import deploy
+from pyinfra.facts.deb import DebPackages
+from pyinfra.facts.server import Command
+from pyinfra.operations import apt, server
+
+
+@deploy("Configure baseline packages")
+def install(*, refresh_index: bool = True) -> None:
+    packages = host.data.get("baseline_packages", [])
+    if not packages:
+        return
+
+    installed = host.get_fact(DebPackages)
+    apt.packages(
+        name="Install host baseline packages",
+        packages=packages,
+        update=refresh_index and not set(packages).issubset(installed),
+        extra_install_args="--no-remove",
+    )
+
+    # APT can otherwise autoremove an already-installed baseline dependency.
+    automatic = host.get_fact(Command, command="apt-mark showauto") or ""
+    to_keep = sorted(set(packages).intersection(automatic.splitlines()))
+    if to_keep:
+        server.shell(
+            name="Keep baseline packages during autoremove",
+            commands=join(["apt-mark", "manual", *to_keep]),
+        )

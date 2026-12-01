@@ -1,0 +1,8 @@
+services:
+  beszel-agent:
+    image: henrygd/beszel-agent:0.21.0-alpine
+    devices:
+      - /dev/nvme0:/dev/nvme0
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN

@@ -4,6 +4,9 @@ services:
   beszel-agent:
     image: henrygd/beszel-agent:0.21.0
     container_name: beszel-agent
+    depends_on:
+      beszel-socket-proxy:
+        condition: service_healthy
     init: true
     restart: unless-stopped
     environment:
@@ -12,18 +15,42 @@ services:
       TOKEN_FILE: /run/secrets/beszel_registration
       HUB_URL: ${BESZEL_HUB_URL:?}
       DISABLE_SSH: "true"
+      DOCKER_HOST: tcp://127.0.0.1:2375
     secrets:
       - beszel_registration
     network_mode: host # composelint-disable-line no-host-network -- host interface metrics require it; SSH is disabled
     volumes:
       - beszel-agent-data:/var/lib/beszel-agent
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     healthcheck:
       test: ["CMD", "/agent", "health"]
       interval: 120s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  beszel-socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:3.4.2
+    container_name: beszel-socket-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      INFO: "1"
+      POST: "0"
+    ports:
+      # Published on host loopback for access from the host-network agent.
+      - "127.0.0.1:2375:2375"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    tmpfs:
+      - /run
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    read_only: true
 
 volumes:
   beszel-agent-data:

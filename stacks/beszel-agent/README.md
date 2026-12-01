@@ -4,7 +4,7 @@ This Compose project runs an outbound-only agent that reports host and Docker me
 
 The agent uses host networking for host interface metrics. `DISABLE_SSH=true` turns off its inbound SSH listener, and `BESZEL_HUB_URL` selects the Hub for its outbound WebSocket connection.
 
-The base configuration monitors containers through a direct Docker socket mount. The `:ro` mount protects the socket path from filesystem writes. Docker API access still carries the Docker daemon's privileges.
+All agents connect to a local [Docker socket proxy](https://docs.linuxserver.io/images/docker-socket-proxy/) at `127.0.0.1:2375`. Reserve this port for the stack. Only the proxy mounts the Docker socket. It permits container reads for metrics, image reads for update checks, and Docker system info for the host OS and hardware totals. Write requests are blocked. Local processes that can reach this port can also read the permitted Docker metadata.
 
 ## Arcane Git Sync
 
@@ -16,7 +16,7 @@ Compose supplies the registration token to Beszel through `TOKEN_FILE`. The new 
 
 ## Hardware overrides
 
-Use the base file alone for cloud agents. For a physical host with a tracked override, edit its existing Pull sync. Set **Compose File Path** to `stacks/beszel-agent/compose.yaml` and **Compose Override File** to `hosts/<hostname>/beszel-agent/compose.override.yaml`. Leave **Sync Files** off. The NVMe configuration uses the Alpine agent with smartctl. The NVIDIA configuration reserves an NVIDIA GPU, routes Docker metrics through its loopback socket proxy, and retains the extra disk and systemd service filters. The extra filesystem mount measures disk usage; SMART reads drive health from the mapped devices.
+Use the base file alone for cloud agents. For a physical host with a tracked override, edit its existing Pull sync. Set **Compose File Path** to `stacks/beszel-agent/compose.yaml` and **Compose Override File** to `hosts/<hostname>/beszel-agent/compose.override.yaml`. Leave **Sync Files** off. The NVMe configuration uses the Alpine agent with smartctl. The NVIDIA configuration reserves an NVIDIA GPU and retains the extra disk and systemd service filters. The extra filesystem mount measures disk usage; SMART reads drive health from the mapped devices.
 
 When migrating from the former NVIDIA stack, pause Auto Sync before the branch containing the removal is merged. Keep the existing Arcane project and its name (`beszel-agent-nvidia` for that stack) so Compose reuses the named identity volume. After the merge, edit both paths in the same sync, keep the Hub URL, public key and Agent-scoped secret, and remove the former hardware variables from its sync environment. Run **Sync from Git**, confirm fresh metrics on the existing Hub system, and restore its sync schedule. Check GPU, SMART, filesystem and Docker charts for that host.
 
@@ -24,7 +24,7 @@ When migrating from the former NVIDIA stack, pause Auto Sync before the branch c
 
 Use Docker Compose v2.8.0 or newer. Set the token in the shell or a private project `.env`. Create a new file with `install -m 0600 .env.example .env`. If one already exists, run `chmod 600 .env` before editing it.
 
-For a host override, run Compose with both files on every command. The NVIDIA override requires the NVIDIA Container Toolkit and Compose v2.24.4 or newer for `!override`. Use the existing project name on migrations.
+For a host override, run Compose with both files on every command. The NVIDIA override also requires the NVIDIA Container Toolkit. Use the existing project name on migrations.
 
 ```bash
 # From the repository root, with the Beszel variables exported in the shell

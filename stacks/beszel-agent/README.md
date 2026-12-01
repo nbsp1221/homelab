@@ -4,7 +4,9 @@ This Compose project runs an outbound-only agent that reports host and Docker me
 
 The agent uses host networking for host interface metrics. `DISABLE_SSH=true` turns off its inbound SSH listener, and `BESZEL_HUB_URL` selects the Hub for its outbound WebSocket connection.
 
-All agents connect to a local [Docker socket proxy](https://docs.linuxserver.io/images/docker-socket-proxy/) at `127.0.0.1:2375`. Reserve this port for the stack. Only the proxy mounts the Docker socket. It permits container reads for metrics, image reads for update checks, and Docker system info for the host OS and hardware totals. Write requests are blocked. Local processes that can reach this port can also read the permitted Docker metadata.
+The agent connects to a [Docker socket proxy](https://github.com/wollomatic/socket-proxy/tree/1.14.0) through a private Unix socket. Only the proxy mounts the host Docker socket. A named volume shares the filtered socket with the agent. The proxy allows the GET requests Beszel uses for Docker metrics, container logs and inspection, image metadata, and host information. It runs with all Linux capabilities dropped and publishes no port. The pinned proxy image provides amd64, arm64 and ARMv7 builds. ARMv6 hosts need a compatible proxy image.
+
+On home servers the [pyinfra baseline](../../pyinfra/README.md#operation) installs `smartmontools` for host diagnostics. Run `sudo smartctl --scan` to identify devices for a host override. The container uses the `smartctl` bundled in its hardware-specific image and needs access to the selected devices.
 
 ## Arcane Git Sync
 

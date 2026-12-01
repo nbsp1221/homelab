@@ -15,12 +15,13 @@ services:
       TOKEN_FILE: /run/secrets/beszel_registration
       HUB_URL: ${BESZEL_HUB_URL:?}
       DISABLE_SSH: "true"
-      DOCKER_HOST: tcp://127.0.0.1:2375
+      DOCKER_HOST: unix:///run/beszel-docker/proxy.sock
     secrets:
       - beszel_registration
     network_mode: host # composelint-disable-line no-host-network -- host interface metrics require it; SSH is disabled
     volumes:
       - beszel-agent-data:/var/lib/beszel-agent
+      - beszel-docker:/run/beszel-docker:ro
     healthcheck:
       test: ["CMD", "/agent", "health"]
       interval: 120s
@@ -29,31 +30,32 @@ services:
       start_period: 10s
 
   beszel-socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:3.4.2
+    image: wollomatic/socket-proxy:1.14.0
     container_name: beszel-socket-proxy
+    # The root-owned upstream socket and the private volume need no host-specific GID.
+    user: "0:0"
     restart: unless-stopped
     environment:
-      CONTAINERS: "1"
-      IMAGES: "1"
-      INFO: "1"
-      POST: "0"
-    ports:
-      # Published on host loopback for access from the host-network agent.
-      - "127.0.0.1:2375:2375"
+      SP_PROXYSOCKETENDPOINT: /run/beszel-docker/proxy.sock
+      SP_ALLOW_GET: '/(version|info|containers/json|containers/[^/]+/(json|logs|stats)|images/.+/json)'
+      SP_ALLOWHEALTHCHECK: "true"
+    network_mode: none
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    tmpfs:
-      - /run
+      - beszel-docker:/run/beszel-docker
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      test: ["CMD", "/healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
     read_only: true
+    cap_drop:
+      - ALL
 
 volumes:
   beszel-agent-data:
+  beszel-docker:
 
 secrets:
   beszel_registration:

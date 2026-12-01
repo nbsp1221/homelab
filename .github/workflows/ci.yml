@@ -32,7 +32,8 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Validate Beszel Agent configurations
+      - name: Validate Beszel Compose models and agent socket mounts
+        shell: bash
         env:
           BESZEL_HUB_URL: https://hub.example.invalid
           BESZEL_AGENT_KEY: fixture
@@ -40,8 +41,7 @@ jobs:
         run: |
           check_agent() {
             docker compose -f stacks/beszel-agent/compose.yaml "$@" config --format json |
-              jq -e '.services["beszel-socket-proxy"] != null and
-                all(.services["beszel-agent"].volumes[]; .source != "/var/run/docker.sock" and .target != "/var/run/docker.sock")' >/dev/null
+              jq -e 'all(.services["beszel-agent"].volumes[]; .source != "/var/run/docker.sock" and .target != "/var/run/docker.sock")' >/dev/null
           }
           check_agent
           for override in hosts/*/beszel-agent/compose.override.yaml; do

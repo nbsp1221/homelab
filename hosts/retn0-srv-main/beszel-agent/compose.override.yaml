@@ -1,6 +1,3 @@
-# Preserve the existing Compose project and its identity volume.
-name: beszel-agent-nvidia
-
 services:
   beszel-agent:
     image: henrygd/beszel-agent-nvidia:0.21.0

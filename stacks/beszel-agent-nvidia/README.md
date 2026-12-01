@@ -22,34 +22,29 @@ Use [`.env.example`](.env.example) to set filesystem, SMART device, sensor, syst
 ## Prerequisites
 
 - Docker Engine
-- Docker Compose v2
+- Docker Compose v2.8.0 or newer
 - NVIDIA GPU and NVIDIA Container Toolkit
 - HTTPS access to the Hub and a registration for this system in the Hub
 
 ## Arcane Git Sync
 
-Create a [Pull sync](https://getarcane.app/docs/docker/git-sync#create-a-git-synced-project) on the Agent that has the NVIDIA devices. Use `beszel-agent-nvidia` as the sync and Compose project name and `stacks/beszel-agent-nvidia/compose.yaml` as the Compose File Path. Set the variables from `.env.example` in the sync environment. Turn off the previous controller's automatic deployment for this project before saving. After deploying, check that GPU, filesystem, SMART, and Docker metrics continue to update in the Hub.
-
-Reuse the existing Hub registration and set `BESZEL_AGENT_TOKEN_PATH` to the current token file on the host. For a new agent, register it with **Add System** and store the token in a private file with mode `0600`. The agent reads the mounted secret through `TOKEN_FILE`.
+Follow the [standard agent's token setup and migration](../beszel-agent/README.md#arcane-git-sync), including the target Agent's variable sync check before rollout. Use `beszel-agent-nvidia` as the sync and project name and `stacks/beszel-agent-nvidia/compose.yaml` as the Compose File Path. Supply the NVIDIA host settings from `.env.example` in the sync environment. After deployment, verify GPU, filesystem, SMART, and Docker metrics in the Hub.
 
 ## Manual deployment
 
-```bash
-cd stacks/beszel-agent-nvidia
-cp .env.example .env
-# Set the host values in .env and prepare the token and extra filesystem directory.
-docker compose up -d
-```
+In the stack directory, create a new `.env` with `install -m 0600 .env.example .env`. For an existing `.env`, run `chmod 600 .env` and keep its contents. Set the host values and `BESZEL_AGENT_TOKEN`, prepare the extra filesystem directory, then run `docker compose up -d`.
+
+After changing the token, run `docker compose up -d --force-recreate beszel-agent` to load the new value. Confirm fresh metrics in the Hub.
 
 ## Environment Variables
 
-Required variables are documented in `.env.example`.
+See `.env.example` for host settings.
 
 | Variable | Description |
 | --- | --- |
 | `BESZEL_HUB_URL` | Remote Hub URL for the outbound WebSocket connection |
 | `BESZEL_AGENT_KEY` | Public key from the "Add System" dialog |
-| `BESZEL_AGENT_TOKEN_PATH` | Absolute path to the private token file on the target host |
+| `BESZEL_AGENT_TOKEN` | System registration token from Beszel |
 
 For manual deployments, supply these values in a local `.env` beside the Compose file.
 
@@ -82,10 +77,10 @@ docker compose down
 
 ## Verification
 
-Validate the stack file:
+Validate the stack with your configured local `.env`.
 
 ```bash
-BESZEL_AGENT_KEY=placeholder docker compose --env-file .env.example config --quiet
+docker compose config --quiet
 ```
 
 Check agent health:

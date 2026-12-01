@@ -12,3 +12,7 @@
 - Use the README to explain what the project does and how to set it up and verify it. Link to detailed guides and keep agent-specific instructions in `AGENTS.md`.
 - Document required settings and shared defaults with synthetic examples. Keep credentials, personal data, real hostnames and addresses, host-specific paths, and one-off operational records out of public docs.
 - Update the affected docs when setup or user-facing behavior changes. Check that commands and examples match the current configuration and that links resolve.
+
+## Commit and pull request titles
+
+- For a single-stack upgrade, use `⬆️ (<stack>): Upgrade to <tag>`. When upgrading only one component, name it after `Upgrade`.

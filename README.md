@@ -99,6 +99,7 @@ docker compose down
 | Beszel Agent | [`stacks/beszel-agent/`](stacks/beszel-agent/) | Host and Docker metrics. Host overrides add SMART and NVIDIA monitoring. |
 | Bifrost AI Gateway | [`stacks/bifrost/`](stacks/bifrost/) | OpenAI-compatible AI gateway. |
 | PocketRisu | [`stacks/pocketrisu/`](stacks/pocketrisu/) | Self-hosted AI chat application. |
+| Proton VPN Gateway | [`stacks/proton-vpn-gateway/`](stacks/proton-vpn-gateway/) | Proton VPN exit for Tailscale devices and apps using an HTTP proxy. |
 | n8n | [`n8n/`](n8n/) | Workflow automation stack with Postgres and internal Redis for workflow shared state. See `n8n/README.md`. |
 | OpenClaw Gateway + CLI | [`openclaw/`](openclaw/) | Agent gateway and CLI onboarding. See `openclaw/README.md` (then run `cd openclaw && python3 setup.py`). |
 | OpenCodex | [`compose/opencodex/`](compose/opencodex/) | Minimal remote OpenCodex proxy for Codex CLI, App, and IDE clients. See `compose/opencodex/README.md`. |

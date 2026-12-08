@@ -87,11 +87,11 @@ uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --ye
 ```
 
 Replace `cloud-01` with the host alias in the inventory. Bootstrap waits for
-cloud-init when installed, refreshes APT, upgrades installed packages, cleans
-the package cache, and reports whether a reboot is needed. It then runs the
+cloud-init when installed, refreshes APT, upgrades installed packages,
+and reports whether a reboot is needed. It then runs the
 same group-specific baseline as `deploy.py`. Use `deploy.py` for later
 configuration changes and `tasks.maintenance.run` for full maintenance,
-including removal of unused packages.
+including removal of unused packages and cleanup of downloaded package archives.
 
 On a new OCI Ubuntu host, run `sudo tailscale up` over the initial SSH
 connection and open its login URL. Verify SSH through the new tailnet address

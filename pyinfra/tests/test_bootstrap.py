@@ -50,7 +50,7 @@ def test_oci_setup_on_simulated_arm_host(arm_inventory, entry, initial):
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert ("cloud-init status --wait" in output) == initial
-    assert ("apt-get clean" in output) == initial
+    assert "apt-get clean" not in output
     assert "autoremove --purge" not in output
     assert "docker-compose-plugin" in output
     assert "tailscale-archive-keyring.gpg" in output
@@ -69,5 +69,15 @@ def test_bootstrap_wait_failure_stops_package_changes(arm_inventory):
     output = result.stdout + result.stderr
     assert result.returncode != 0
     assert "cloud-init status --wait" in output
-    assert "apt-get clean" not in output
+    assert not any(line.endswith(" upgrade") for line in output.splitlines())
     assert "systemctl start docker.service" not in output
+
+
+def test_full_maintenance_on_simulated_host(arm_inventory):
+    result = run_fake(arm_inventory, "tasks.maintenance.run")
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert any(line.endswith(" upgrade") for line in output.splitlines())
+    assert "apt-get autoremove --purge -y" in output
+    assert "apt-get clean" in output
+    assert "/var/run/reboot-required" in output

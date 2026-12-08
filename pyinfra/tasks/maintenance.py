@@ -4,18 +4,8 @@ from pyinfra.operations import apt, server
 from tasks import packages
 
 
-@deploy("Update system packages")
-def update_system(*, full_maintenance: bool = False) -> None:
-    apt.update(name="Refresh APT package metadata", cache_time=0)
-    if full_maintenance:
-        packages.install(refresh_index=False)
-    apt.upgrade(name="Upgrade installed packages", auto_remove=False)
-    if full_maintenance:
-        server.shell(
-            name="Remove unused packages",
-            commands="DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y",
-        )
-    server.shell(name="Clean the APT package cache", commands="apt-get clean")
+@deploy("Check whether a reboot is needed")
+def report_reboot_requirement() -> None:
     server.shell(
         name="Report reboot requirement",
         commands=(
@@ -27,4 +17,12 @@ def update_system(*, full_maintenance: bool = False) -> None:
 
 @deploy("Maintain host packages")
 def run() -> None:
-    update_system(full_maintenance=True)
+    apt.update(name="Refresh APT package metadata")
+    packages.install(refresh_index=False)
+    packages.upgrade(refresh_index=False)
+    server.shell(
+        name="Remove unused packages",
+        commands="DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y",
+    )
+    server.shell(name="Clean the APT package cache", commands="apt-get clean")
+    report_reboot_requirement()

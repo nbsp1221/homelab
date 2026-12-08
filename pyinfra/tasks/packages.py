@@ -29,3 +29,10 @@ def install(*, refresh_index: bool = True) -> None:
             name="Keep baseline packages during autoremove",
             commands=join(["apt-mark", "manual", *to_keep]),
         )
+
+
+@deploy("Upgrade system packages")
+def upgrade(*, refresh_index: bool = True) -> None:
+    if refresh_index:
+        apt.update(name="Refresh APT package metadata")
+    apt.upgrade(name="Upgrade installed packages")

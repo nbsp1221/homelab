@@ -6,9 +6,11 @@ from pyinfra.facts.deb import DebPackages
 from pyinfra.facts.server import Command
 from pyinfra.operations import apt, server
 
+from tasks.swap import configure_swap as configure_swap
+
 
 @deploy("Configure baseline packages")
-def install(*, refresh_index: bool = True) -> None:
+def install_baseline_packages(*, refresh_index: bool = True) -> None:
     packages = host.data.get("baseline_packages", [])
     if not packages:
         return
@@ -32,7 +34,18 @@ def install(*, refresh_index: bool = True) -> None:
 
 
 @deploy("Upgrade system packages")
-def upgrade(*, refresh_index: bool = True) -> None:
+def upgrade_packages(*, refresh_index: bool = True) -> None:
     if refresh_index:
         apt.update(name="Refresh APT package metadata")
     apt.upgrade(name="Upgrade installed packages")
+
+
+@deploy("Check whether a reboot is needed")
+def report_reboot_requirement() -> None:
+    server.shell(
+        name="Report reboot requirement",
+        commands=(
+            "if test -e /var/run/reboot-required; then "
+            "echo 'Reboot required: yes'; else echo 'Reboot required: no'; fi"
+        ),
+    )

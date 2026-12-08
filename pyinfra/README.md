@@ -1,6 +1,6 @@
 # pyinfra
 
-This executor applies the selected configuration to managed Linux hosts. Run pyinfra from a controller with OpenSSH access to the targets over Tailscale. Managed hosts do not run a pyinfra agent. The GCP DNS procedure uses the target's system Python 3 to read Tailscale status.
+This executor applies the selected configuration to managed Linux hosts. Run pyinfra from a controller with OpenSSH access to the targets. After enrollment, use the Tailscale route. Managed hosts do not run a pyinfra agent. The GCP DNS procedure uses the target's system Python 3 to read Tailscale status.
 
 ## Scope
 
@@ -35,7 +35,7 @@ Run commands from this directory:
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run python -m compileall -q deploy.py inventory.py group_data tasks tests
+uv run python -m compileall -q bootstrap.py deploy.py inventory.py group_data tasks tests
 uv run pyinfra inventory.py debug-inventory
 ```
 
@@ -62,7 +62,7 @@ uv run pyinfra inventory.py tasks.audit.run \
   --limit gcp-01 --serial --yes
 ```
 
-Use `--limit cloud` to select the cloud hosts or a host alias to select just one. The baseline installs the packages selected by each host group. The `home` group installs `smartmontools` for disk diagnostics with `sudo smartctl --scan`. The `cloud` group configures swap and Docker.
+Use `--limit cloud` to select the cloud hosts or a host alias to select just one. The baseline installs the packages selected by each host group. The `home` group installs `smartmontools` for disk diagnostics with `sudo smartctl --scan`. The `cloud` group configures swap and Docker. The `oci` group also installs jq, tmux and the Tailscale client and enables tailscaled.
 
 ```bash
 uv run pyinfra inventory.py deploy.py \
@@ -75,6 +75,28 @@ Apply the baseline.
 uv run pyinfra inventory.py deploy.py \
   --limit gcp-01 --serial --yes
 ```
+
+### First boot
+
+Start with a reachable SSH alias and verify the new VM's host key. From this
+directory, preview the bootstrap for a single new host, then apply it:
+
+```bash
+uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --dry --diff
+uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --yes
+```
+
+Replace `cloud-01` with the host alias in the inventory. Bootstrap waits for
+cloud-init when installed, refreshes APT, upgrades installed packages, cleans
+the package cache, and reports whether a reboot is needed. It then runs the
+same group-specific baseline as `deploy.py`. Use `deploy.py` for later
+configuration changes and `tasks.maintenance.run` for full maintenance,
+including removal of unused packages.
+
+On a new OCI Ubuntu host, run `sudo tailscale up` over the initial SSH
+connection and open its login URL. Verify SSH through the new tailnet address
+before switching the controller alias. Reapplying the baseline keeps existing
+enrollment and does not invoke the login flow.
 
 OS maintenance refreshes the APT index, installs the selected baseline packages, upgrades installed packages, and removes unused packages. Run either a Docker upgrade or general maintenance explicitly:
 

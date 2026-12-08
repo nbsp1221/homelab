@@ -88,7 +88,7 @@ jobs:
         working-directory: pyinfra
         run: >-
           uv run python -m compileall -q
-          deploy.py inventory.py group_data tasks tests
+          bootstrap.py deploy.py inventory.py group_data tasks tests
 
       - name: Validate inventory
         working-directory: pyinfra

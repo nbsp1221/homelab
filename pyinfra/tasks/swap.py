@@ -1,4 +1,5 @@
 import re
+from io import StringIO
 from pathlib import Path
 
 from pyinfra import host
@@ -47,12 +48,63 @@ def _existing_swap_is_valid(path: str, expected_bytes: int) -> bool:
     return True
 
 
-@deploy("Configure swap file")
-def configure_swap() -> None:
+def _use_existing_swap(
+    path: str, expected_bytes: int, active: dict[str, int], persistent: list[list[str]]
+) -> bool:
+    """Reuse a single correctly sized disk swap configured to start at boot."""
+    sources = set(active) | {source for source, _ in persistent}
+    if active:
+        # swapon reports usable bytes, excluding the swap header page.
+        page_size = int(host.get_fact(Command, command="getconf PAGESIZE"))
+        for source, usable in active.items():
+            if usable + page_size != expected_bytes:
+                raise DeployError(
+                    f"Existing swap differs at {source}: {usable} usable bytes "
+                    f"plus a {page_size}-byte header; expected {expected_bytes} bytes"
+                )
+
+    if sources.issubset({path}):
+        return False
+
+    if len(sources) == 1 and len(persistent) == 1:
+        source, options = persistent[0]
+        if (
+            source in active
+            and not source.startswith("/dev/zram")
+            and "noauto" not in options.split(",")
+        ):
+            return True
+
+    raise DeployError(
+        f"Existing swap differs from the requested disk swap ({expected_bytes} bytes). "
+        f"Active devices and usable bytes: {active}. fstab entries: {persistent}."
+    )
+
+
+def _configure_disk_swap() -> None:
     path = validate_path(host.data.swap_path)
     size_mb = host.data.swap_size_mb
-    exists = _existing_swap_is_valid(path, swap_size_bytes(size_mb))
+    expected_bytes = swap_size_bytes(size_mb)
+    devices = host.get_fact(
+        Command, command="swapon --show=NAME,SIZE --bytes --noheadings --raw"
+    )
+    active = {}
+    for entry in (devices or "").splitlines():
+        source, size = entry.rsplit(maxsplit=1)
+        active[source] = int(size)
 
+    entries = host.get_fact(
+        Command,
+        command=(
+            "findmnt --fstab --evaluate --types swap --raw --noheadings "
+            "--output SOURCE,OPTIONS || test $? -eq 1"
+        ),
+    )
+    persistent = [line.split(maxsplit=1) for line in (entries or "").splitlines()]
+    if _use_existing_swap(path, expected_bytes, active, persistent):
+        return
+
+    exists = _existing_swap_is_valid(path, expected_bytes)
     fstab_pattern = rf"^[[:space:]]*{re.escape(path)}[[:space:]].*$"
     fstab_lines = host.get_fact(
         FindInFile,
@@ -60,10 +112,25 @@ def configure_swap() -> None:
         pattern=fstab_pattern,
         extended_regex=True,
     )
-    if fstab_lines and len(fstab_lines) > 1:
-        raise DeployError(f"Multiple fstab entries exist for {path}")
+    if fstab_lines and (
+        len(fstab_lines) != 1 or fstab_lines[0].split()[2:3] != ["swap"]
+    ):
+        raise DeployError(f"Conflicting fstab entries for {path}: {fstab_lines}")
 
     if not exists:
+        parent = Path(path).parent
+        filesystem = host.get_fact(Command, command=f"findmnt -n -o FSTYPE -T {parent}")
+        if filesystem not in {"ext4", "xfs"}:
+            raise DeployError(
+                f"Cannot create {path} on {filesystem}; expected ext4 or XFS"
+            )
+        free_bytes = host.get_fact(
+            Command, command=f"df -B1 --output=avail {parent} | tail -1"
+        )
+        if int(free_bytes) < expected_bytes:
+            raise DeployError(
+                f"Insufficient disk space for {size_mb} MiB swap at {path}"
+            )
         server.script(
             name="Create and initialize the swap file before publishing it",
             src=str(Path(__file__).parent / "files" / "create-swap.sh"),
@@ -77,6 +144,8 @@ def configure_swap() -> None:
         group="root",
         mode="0600",
     )
+    if path not in active:
+        server.shell(name="Activate the swap file", commands=f"/sbin/swapon {path}")
 
     files.line(
         name="Persist the swap file",
@@ -88,11 +157,36 @@ def configure_swap() -> None:
         extended_regex=True,
     )
 
-    active_swaps = host.get_fact(
-        Command, command="/sbin/swapon --show=NAME --noheadings --raw"
-    )
-    if path not in (active_swaps or "").splitlines():
-        server.shell(
-            name="Activate the swap file",
-            commands=f"/sbin/swapon {path}",
+
+def _configure_zswap(enabled: bool) -> None:
+    if type(enabled) is not bool:
+        raise ValueError("zswap_enabled must be a boolean")
+    parameter = "/sys/module/zswap/parameters/enabled"
+    current = host.get_fact(Command, command=f"cat {parameter} 2>/dev/null || true")
+    if current not in {"Y", "N"}:
+        raise DeployError(
+            f"Cannot manage zswap: kernel parameter {parameter} unavailable"
         )
+
+    target = "Y" if enabled else "N"
+    rule = "/etc/tmpfiles.d/homelab-zswap.conf"
+    files.put(
+        name="Persist zswap at boot",
+        src=StringIO(f"w {parameter} - - - - {target}\n"),
+        dest=rule,
+        mode="0644",
+        user="root",
+        group="root",
+    )
+    if current != target:
+        server.shell(
+            name="Apply zswap setting", commands=f"systemd-tmpfiles --create {rule}"
+        )
+
+
+@deploy("Configure swap file")
+def configure_swap() -> None:
+    _configure_disk_swap()
+    enabled = host.data.get("zswap_enabled")
+    if enabled is not None:
+        _configure_zswap(enabled)

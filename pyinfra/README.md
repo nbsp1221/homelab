@@ -5,7 +5,7 @@ This executor applies the selected configuration to managed Linux hosts. Run pyi
 ## Scope
 
 - Audit existing Debian and Ubuntu hosts.
-- Maintain a 2 GiB disk-backed swap file.
+- Maintain disk-backed swap and optionally enable zswap.
 - Install current Docker Engine and Docker Compose from Docker's official
   repository.
 - Manage the GCP host's systemd-resolved/Tailscale DNS integration through a dedicated, IAP-guarded deployment with local rollback and DNS verification.
@@ -88,15 +88,29 @@ uv run --locked pyinfra inventory.py tasks.system.configure_swap --limit cloud-0
 
 | Task | What to verify on the selected host |
 | --- | --- |
-| `tasks.system.configure_swap` | `swapon --show` lists the configured file and size, and `/etc/fstab` contains one entry for it. |
+| `tasks.system.configure_swap` | `swapon --show` lists one disk swap with the expected size and a matching boot entry. For hosts using zswap, `cat /sys/module/zswap/parameters/enabled` reports `Y` after reboot. |
 | `tasks.system.upgrade_packages` | APT refreshes its index and upgrades eligible installed packages. |
 | `tasks.system.install_baseline_packages` | `apt-mark showmanual` includes the packages selected in the inventory. An empty selection skips this task. |
 | `tasks.docker.install` | `docker info` and `docker compose version` work in a new login session. |
 | `tasks.tailscale.install` | `systemctl is-active tailscaled` reports `active`. A fresh install still requires a separate login to join the tailnet. |
 
+### Disk swap and zswap
+
+Cloud hosts default to 2048 MiB. The OCI group selects 4096 MiB and enables
+zswap. Set `swap_size_mb` in group or host data to select the size in MiB.
+Set `zswap_enabled` to `True` or `False` to manage kernel compression;
+omitting it leaves the host's compression policy alone.
+
+On ext4 or XFS the task can create a swap file at `swap_path`. It activates
+the file before recording it in fstab. A single active disk swap elsewhere
+with the requested size and an automatic fstab entry is reused. A conflicting
+layout stops the deploy and reports the devices for review. The task does
+not resize or disable existing swap. zswap uses the kernel's compressor and
+pool defaults. A systemd tmpfiles rule reapplies the setting at boot.
+
 ### Uplink egress limit
 
-To opt in one host, set a positive integer `egress_rate_mbit` in its inventory
+Set a positive integer `egress_rate_mbit` in group data or a host's inventory
 entry, for example `("edge.example", {"egress_rate_mbit": 20})`. The baseline
 passes that rate to `tasks.qos.limit_egress(rate_mbit=...)`. A host without
 this setting skips the task.
@@ -125,8 +139,8 @@ uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --ye
 
 Replace `cloud-01` with the host alias in the inventory. Bootstrap waits for
 cloud-init when installed, refreshes APT, upgrades installed packages,
-and reports whether a reboot is needed (visible with `-vvv`). It then runs the
-same group-specific baseline as `deploy.py`. Use `deploy.py` for later
+runs the same group-specific baseline as `deploy.py`, then reports whether
+a reboot is needed (visible with `-vvv`). Use `deploy.py` for later
 configuration changes and `tasks.maintenance.run` for full maintenance,
 including removal of unused packages and cleanup of downloaded package archives.
 

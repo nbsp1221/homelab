@@ -19,6 +19,9 @@ def arm_inventory(tmp_path):
                 "VERSION_CODENAME=noble",
                 "---",
             ],
+            "findmnt -n -o FSTYPE": "ext4",
+            "df -B1 --output=avail": str(16 * 1024**3),
+            "cat /sys/module/zswap/parameters/enabled": "N",
             "dpkg --print-architecture": "arm64",
             "id -u && id -un": ["0", "root"],
         },
@@ -57,20 +60,21 @@ def test_oci_setup_on_simulated_arm_host(arm_inventory, entry, initial):
     assert "systemctl enable tailscaled.service" in output
     assert "systemctl start tailscaled.service" in output
     assert "systemctl start docker.service" in output
-    assert "homelab-egress-qos.service" not in output
+    assert "systemctl start homelab-egress-qos.service" in output
+    assert "systemd-tmpfiles --create" in output
     assert "tailscale up" not in output
     assert "/sbin/swapon /swapfile" in output
     assert any(line.endswith(" upgrade") for line in output.splitlines()) == initial
 
 
-def test_baseline_selects_egress_limit_from_inventory(arm_inventory):
+def test_host_can_skip_egress_limit(arm_inventory):
     with arm_inventory.open("a") as inventory:
-        inventory.write('oci[0][1]["egress_rate_mbit"] = 17\n')
+        inventory.write('oci[0][1]["egress_rate_mbit"] = None\n')
 
     result = run_fake(arm_inventory, "deploy.py")
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    assert "systemctl enable homelab-egress-qos.service" in output
+    assert "homelab-egress-qos.service" not in output
 
 
 def test_bootstrap_wait_failure_stops_package_changes(arm_inventory):
@@ -92,3 +96,30 @@ def test_full_maintenance_on_simulated_host(arm_inventory):
     assert "apt-get autoremove --purge -y" in output
     assert "apt-get clean" in output
     assert "/var/run/reboot-required" in output
+
+
+@pytest.mark.parametrize(
+    "device,size,options,reuse",
+    [
+        ("/swap.img", 4096, "sw", True),
+        ("/swap.img", 2048, "sw", False),
+        ("/swap.img", 4096, "noauto,sw", False),
+        ("/dev/zram0", 4096, "sw", False),
+    ],
+)
+def test_existing_swap_is_preserved(arm_inventory, device, size, options, reuse):
+    responses = {
+        "swapon --show=NAME,SIZE": f"{device} {size * 1024**2 - 65536}",
+        "findmnt --fstab": f"{device} {options}",
+        "getconf PAGESIZE": "65536",
+    }
+    with arm_inventory.open("a") as inventory:
+        inventory.write(f'oci[0][1]["fake_responses"].update({responses!r})\n')
+    result = run_fake(arm_inventory, "tasks.system.configure_swap")
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) == reuse, output
+    assert "/sbin/swapon /swapfile" not in output
+    if reuse:
+        assert "systemd-tmpfiles --create" in output
+    else:
+        assert "Existing swap differs" in output

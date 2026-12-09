@@ -10,6 +10,5 @@ host.get_fact(
 )
 
 system.upgrade_packages()
-system.report_reboot_requirement()
-
 local.include("deploy.py")
+system.report_reboot_requirement()

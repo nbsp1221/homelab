@@ -6,13 +6,14 @@ import json
 import subprocess
 
 HANDLE = "1a30:"
+BYTES_PER_MBIT = 1_000_000 // 8
 
 
 def json_output(*args):
     return json.loads(subprocess.check_output(args, text=True))
 
 
-def uplink() -> str:
+def default_uplink() -> str:
     devices = set()
     for family in ("-4", "-6"):
         routes = json_output(
@@ -22,9 +23,21 @@ def uplink() -> str:
             if not route.get("dev"):
                 raise SystemExit("Default route has no single output device")
             devices.add(route["dev"])
+
     if len(devices) != 1:
         raise SystemExit(f"Expected a single default uplink; found {sorted(devices)}")
     return devices.pop()
+
+
+def install_token_bucket(interface: str, rate_mbit: int) -> None:
+    # Allow one large offloaded packet or 10 ms of traffic, whichever is larger.
+    burst_bytes = max(65_536, rate_mbit * BYTES_PER_MBIT // 100)
+
+    target = ["dev", interface, "root", "handle", HANDLE]
+    bucket = ["tbf", "rate", f"{rate_mbit}mbit", "burst", str(burst_bytes)]
+    subprocess.run(
+        ["tc", "qdisc", "replace", *target, *bucket, "latency", "50ms"], check=True
+    )
 
 
 def main() -> int:
@@ -32,42 +45,25 @@ def main() -> int:
     parser.add_argument("mbit", type=int)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+
     if args.mbit <= 0:
         parser.error("rate must be positive")
 
-    dev = uplink()
-    qdiscs = json_output("tc", "-j", "-d", "qdisc", "show", "dev", dev)
-    root = next((q for q in qdiscs if q.get("root")), {})
-    owned = root.get("handle") == HANDLE and root.get("kind") == "tbf"
-    # tc reports the configured rate in bytes per second.
-    bytes_per_second = args.mbit * 1_000_000 // 8
-    if args.check:
-        return 0 if owned and root["options"]["rate"] == bytes_per_second else 1
-    if root.get("handle", "0:") != "0:" and not owned:
-        raise SystemExit(f"Existing root qdisc on {dev} is not managed by homelab")
+    interface = default_uplink()
+    qdiscs = json_output("tc", "-j", "-d", "qdisc", "show", "dev", interface)
+    root = next((qdisc for qdisc in qdiscs if qdisc.get("root")), {})
+    managed = root.get("kind") == "tbf" and root.get("handle") == HANDLE
 
-    # Allow one large offloaded packet or 10 ms of traffic, whichever is larger.
-    burst = max(65_536, bytes_per_second // 100)
-    subprocess.run(
-        [
-            "tc",
-            "qdisc",
-            "replace",
-            "dev",
-            dev,
-            "root",
-            "handle",
-            HANDLE,
-            "tbf",
-            "rate",
-            f"{args.mbit}mbit",
-            "burst",
-            str(burst),
-            "latency",
-            "50ms",
-        ],
-        check=True,
-    )
+    if args.check:
+        rate_matches = root.get("options", {}).get("rate") == args.mbit * BYTES_PER_MBIT
+        return 0 if managed and rate_matches else 1
+
+    if not managed and root.get("handle", "0:") != "0:":
+        raise SystemExit(
+            f"Existing root qdisc on {interface} is not managed by homelab"
+        )
+
+    install_token_bucket(interface, args.mbit)
     return 0
 
 

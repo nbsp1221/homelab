@@ -1,0 +1,13 @@
+[Unit]
+Description=Limit total uplink egress
+Wants=network-online.target
+After=network-online.target
+Before=docker.service tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart={{ helper_path }} {{ rate_mbit }}
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

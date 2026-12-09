@@ -16,16 +16,17 @@ def install_baseline_packages(*, refresh_index: bool = True) -> None:
         return
 
     installed = host.get_fact(DebPackages)
+    missing_packages = set(packages).difference(installed)
     apt.packages(
         name="Install host baseline packages",
         packages=packages,
-        update=refresh_index and not set(packages).issubset(installed),
+        update=refresh_index and bool(missing_packages),
         extra_install_args="--no-remove",
     )
 
     # APT can otherwise autoremove an already-installed baseline dependency.
-    automatic = host.get_fact(Command, command="apt-mark showauto") or ""
-    to_keep = sorted(set(packages).intersection(automatic.splitlines()))
+    automatic_packages = host.get_fact(Command, command="apt-mark showauto") or ""
+    to_keep = sorted(set(packages).intersection(automatic_packages.splitlines()))
     if to_keep:
         server.shell(
             name="Keep baseline packages during autoremove",
@@ -37,6 +38,7 @@ def install_baseline_packages(*, refresh_index: bool = True) -> None:
 def upgrade_packages(*, refresh_index: bool = True) -> None:
     if refresh_index:
         apt.update(name="Refresh APT package metadata")
+
     apt.upgrade(name="Upgrade installed packages")
 
 

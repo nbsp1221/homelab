@@ -1,10 +1,10 @@
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from tasks.swap import (
-    build_swap_creation,
     canonical_fstab_entry,
     swap_size_bytes,
     validate_path,
@@ -27,9 +27,10 @@ def test_unsafe_swap_paths_are_rejected(path: str) -> None:
         validate_path(path)
 
 
-def test_non_positive_swap_size_is_rejected() -> None:
+@pytest.mark.parametrize("size_mb", [0, -1, 1.5, True])
+def test_invalid_swap_size_is_rejected(size_mb) -> None:
     with pytest.raises(ValueError, match="positive"):
-        swap_size_bytes(0)
+        swap_size_bytes(size_mb)
 
 
 def test_partial_swap_initialization_publishes_nothing_and_can_retry(tmp_path):
@@ -37,7 +38,12 @@ def test_partial_swap_initialization_publishes_nothing_and_can_retry(tmp_path):
     mkswap.write_text('#!/bin/sh\n[ "$FAIL_INITIALIZATION" != yes ]\n')
     mkswap.chmod(0o700)
     path = tmp_path / "swapfile"
-    command = ["sh", "-ec", build_swap_creation(str(path), 1)]
+    command = [
+        "sh",
+        Path(__file__).resolve().parents[1] / "tasks/files/create-swap.sh",
+        path,
+        "1",
+    ]
     environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     failed = subprocess.run(
         command, env={**environment, "FAIL_INITIALIZATION": "yes"}, check=False

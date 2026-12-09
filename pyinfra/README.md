@@ -76,6 +76,24 @@ uv run pyinfra inventory.py deploy.py \
   --limit gcp-01 --serial --yes
 ```
 
+### Run a single baseline task
+
+Use the same inventory and select one host. Substitute the task name from the table
+to preview just that part of the baseline. To apply the previewed task, replace
+`--dry --diff` with `--yes`.
+
+```bash
+uv run --locked pyinfra inventory.py tasks.system.configure_swap --limit cloud-01 --dry --diff
+```
+
+| Task | What to verify on the selected host |
+| --- | --- |
+| `tasks.system.configure_swap` | `swapon --show` lists the configured file and size, and `/etc/fstab` contains one entry for it. |
+| `tasks.system.upgrade_packages` | APT refreshes its index and upgrades eligible installed packages. |
+| `tasks.system.install_baseline_packages` | `apt-mark showmanual` includes the packages selected in the inventory. An empty selection skips this task. |
+| `tasks.docker.install` | `docker info` and `docker compose version` work in a new login session. |
+| `tasks.tailscale.install` | `systemctl is-active tailscaled` reports `active`. A fresh install still requires a separate login to join the tailnet. |
+
 ### Uplink egress limit
 
 To opt in one host, set a positive integer `egress_rate_mbit` in its inventory
@@ -102,12 +120,12 @@ directory, preview the bootstrap for a single new host, then apply it:
 
 ```bash
 uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --dry --diff
-uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --yes
+uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --yes -vvv
 ```
 
 Replace `cloud-01` with the host alias in the inventory. Bootstrap waits for
 cloud-init when installed, refreshes APT, upgrades installed packages,
-and reports whether a reboot is needed. It then runs the
+and reports whether a reboot is needed (visible with `-vvv`). It then runs the
 same group-specific baseline as `deploy.py`. Use `deploy.py` for later
 configuration changes and `tasks.maintenance.run` for full maintenance,
 including removal of unused packages and cleanup of downloaded package archives.

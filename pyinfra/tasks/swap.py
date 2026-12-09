@@ -1,5 +1,5 @@
 import re
-import shlex
+from pathlib import Path
 
 from pyinfra import host
 from pyinfra.api import deploy
@@ -16,8 +16,8 @@ def validate_path(path: str) -> str:
 
 
 def swap_size_bytes(size_mb: int) -> int:
-    if size_mb <= 0:
-        raise ValueError("Swap size must be positive")
+    if type(size_mb) is not int or size_mb <= 0:
+        raise ValueError("Swap size must be a positive integer in MiB")
     return size_mb * 1024 * 1024
 
 
@@ -25,50 +25,35 @@ def canonical_fstab_entry(path: str) -> str:
     return f"{validate_path(path)} none swap sw 0 0"
 
 
-def build_swap_creation(path: str, size_mb: int) -> str:
-    path = shlex.quote(validate_path(path))
-    swap_size_bytes(size_mb)
-    return f"""\
-set -eu
-umask 077
-tmp=$(mktemp {path}.homelab.XXXXXX)
-trap 'rm -f -- "$tmp"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-fallocate -l {size_mb}MiB -- "$tmp"
-mkswap "$tmp"
-ln -T -- "$tmp" {path}
-"""
+def _existing_swap_is_valid(path: str, expected_bytes: int) -> bool:
+    swap_file = host.get_fact(File, path=path)
+    if swap_file is None:
+        return False
+    if swap_file is False:
+        raise DeployError(f"{path} exists but is not a regular file")
+    if swap_file["size"] != expected_bytes:
+        raise DeployError(
+            f"{path} is {swap_file['size']} bytes; expected {expected_bytes}"
+        )
+
+    signature = host.get_fact(
+        Command,
+        command=f"/usr/sbin/blkid -p -s TYPE -o value {path} || true",
+        _sudo=True,
+    )
+    if (signature or "").strip() != "swap":
+        raise DeployError(f"{path} does not contain a swap signature")
+
+    return True
 
 
 @deploy("Configure swap file")
 def configure_swap() -> None:
     path = validate_path(host.data.swap_path)
     size_mb = host.data.swap_size_mb
-    expected_bytes = swap_size_bytes(size_mb)
-    swap_file = host.get_fact(File, path=path)
+    exists = _existing_swap_is_valid(path, swap_size_bytes(size_mb))
 
-    if swap_file is False:
-        raise DeployError(f"{path} exists but is not a regular file")
-    if swap_file and swap_file["size"] != expected_bytes:
-        raise DeployError(
-            f"{path} is {swap_file['size']} bytes; expected {expected_bytes}"
-        )
-
-    if swap_file:
-        signature = host.get_fact(
-            Command,
-            command=(
-                "/usr/sbin/blkid --probe --match-tag TYPE --output value "
-                f"{path} || true"
-            ),
-            _sudo=True,
-        )
-        if (signature or "").strip() != "swap":
-            raise DeployError(f"{path} does not contain a swap signature")
-
-    fstab_pattern = rf"^[[:space:]]*{re.escape(path)}[[:space:]]"
+    fstab_pattern = rf"^[[:space:]]*{re.escape(path)}[[:space:]].*$"
     fstab_lines = host.get_fact(
         FindInFile,
         path="/etc/fstab",
@@ -78,10 +63,11 @@ def configure_swap() -> None:
     if fstab_lines and len(fstab_lines) > 1:
         raise DeployError(f"Multiple fstab entries exist for {path}")
 
-    if not swap_file:
-        server.shell(
+    if not exists:
+        server.script(
             name="Create and initialize the swap file before publishing it",
-            commands=build_swap_creation(path, size_mb),
+            src=str(Path(__file__).parent / "files" / "create-swap.sh"),
+            args=(path, str(size_mb)),
         )
 
     files.file(
@@ -95,7 +81,7 @@ def configure_swap() -> None:
     files.line(
         name="Persist the swap file",
         path="/etc/fstab",
-        line=rf"^\s*{re.escape(path)}\s.*$",
+        line=fstab_pattern,
         replace=canonical_fstab_entry(path),
         backup=True,
         ensure_newline=True,

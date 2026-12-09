@@ -76,6 +76,25 @@ uv run pyinfra inventory.py deploy.py \
   --limit gcp-01 --serial --yes
 ```
 
+### Uplink egress limit
+
+To opt in one host, set a positive integer `egress_rate_mbit` in its inventory
+entry, for example `("edge.example", {"egress_rate_mbit": 20})`. The baseline
+passes that rate to `tasks.qos.limit_egress(rate_mbit=...)`. A host without
+this setting skips the task.
+
+The task expects one uplink for the IPv4/IPv6 default routes in the main
+routing table. It installs a systemd service that applies a Linux token bucket
+to that device at boot. Host traffic, forwarded Docker bridge traffic and
+encrypted Tailscale traffic share the rate when they leave through that device.
+Receive traffic is unaffected. Other interfaces or policy-routed uplinks need
+separate consideration. Removing the inventory setting alone does not remove
+a previously applied limit.
+
+After deployment, check `systemctl status homelab-egress-qos.service` and
+`tc -s qdisc show dev <uplink>` on the managed host. The root qdisc should
+report `tbf` and the configured rate.
+
 ### First boot
 
 Start with a reachable SSH alias and verify the new VM's host key. From this

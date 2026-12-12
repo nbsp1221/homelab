@@ -41,39 +41,47 @@ uv run pyinfra inventory.py debug-inventory
 
 ## Operation
 
-The public inventory names the targets and records their desired configuration. Configure each alias in the controller's `~/.ssh/config` and independently verify the corresponding host key in `known_hosts`. Example:
+The public inventory names each target and records its desired configuration.
+Keep connection details in the controller's `~/.ssh/config`. Use a separate
+key for each controller and target pair. Give different login accounts on
+the same host distinct aliases. Replace `cloud-01` with the inventory alias.
 
 ```sshconfig
-Host gcp-01
-    HostName cloud.example.net
-    User operator
-    IdentityFile ~/.ssh/example-operator
+Host cloud-01
+    HostName cloud-01
+    User ubuntu
+    IdentityFile ~/.ssh/keys/cloud-01.ed25519
+    IdentitiesOnly yes
+    ForwardAgent no
     StrictHostKeyChecking yes
 ```
 
-An SSH agent can supply the identity instead of an identity file. Verify the alias with both `ssh` and pyinfra's read-only `server.Hostname` fact. The inventory enforces strict host-key checking.
+For first boot, set `HostName` to the reachable bootstrap address. Verify
+the host key fingerprint through an independent channel such as the cloud
+console, then record the verified key in `~/.ssh/known_hosts` for that
+address. Keep strict host-key checking enabled when switching routes.
 
-Replace `gcp-01` in the examples with the inventory alias.
-
-Audit without changing host configuration:
+Verify both clients and run a read-only audit. Use `-vvv` to see the report.
 
 ```bash
-uv run pyinfra inventory.py tasks.audit.run \
-  --limit gcp-01 --serial --yes
+ssh cloud-01 hostname
+uv run --locked pyinfra inventory.py fact server.Hostname --limit cloud-01
+uv run --locked pyinfra inventory.py tasks.audit.run \
+  --limit cloud-01 --serial --yes -vvv
 ```
 
 Use `--limit cloud` to select the cloud hosts or a host alias to select just one. The baseline installs the packages selected by each host group. The `home` group installs `smartmontools` for disk diagnostics with `sudo smartctl --scan`. The `cloud` group configures swap and Docker. The `oci` group also installs jq, tmux and the Tailscale client and enables tailscaled.
 
 ```bash
-uv run pyinfra inventory.py deploy.py \
-  --limit gcp-01 --dry --diff --serial
+uv run --locked pyinfra inventory.py deploy.py \
+  --limit cloud-01 --dry --diff --serial
 ```
 
 Apply the baseline.
 
 ```bash
-uv run pyinfra inventory.py deploy.py \
-  --limit gcp-01 --serial --yes
+uv run --locked pyinfra inventory.py deploy.py \
+  --limit cloud-01 --serial --yes
 ```
 
 ### Run a single baseline task
@@ -137,25 +145,27 @@ uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --dry --diff
 uv run --locked pyinfra inventory.py bootstrap.py --limit cloud-01 --serial --yes -vvv
 ```
 
-Replace `cloud-01` with the host alias in the inventory. Bootstrap waits for
-cloud-init when installed, refreshes APT, upgrades installed packages,
-runs the same group-specific baseline as `deploy.py`, then reports whether
-a reboot is needed (visible with `-vvv`). Use `deploy.py` for later
-configuration changes and `tasks.maintenance.run` for full maintenance,
-including removal of unused packages and cleanup of downloaded package archives.
+Bootstrap waits for cloud-init when installed, refreshes APT and upgrades
+installed packages. It then runs the same group-specific baseline as
+`deploy.py` and reports whether a reboot is needed (visible with `-vvv`).
+Use `deploy.py` for later configuration changes and `tasks.maintenance.run`
+for full maintenance, including removal of unused packages and cleanup of
+downloaded package archives.
 
 On a new OCI Ubuntu host, run `sudo tailscale up` over the initial SSH
-connection and open its login URL. Verify SSH through the new tailnet address
-before switching the controller alias. Reapplying the baseline keeps existing
-enrollment and does not invoke the login flow.
+connection and open its login URL. Keep that session open. Set the alias's
+`HostName` to the Tailscale name or address and verify the same host key
+for that destination. Run `ssh -S none cloud-01 hostname` to test a fresh
+connection over the tailnet. Only then remove the temporary SSH ingress
+rule and repeat the test. Reapplying the baseline preserves enrollment.
 
 OS maintenance refreshes the APT index, installs the selected baseline packages, upgrades installed packages, and removes unused packages. Run either a Docker upgrade or general maintenance explicitly:
 
 ```bash
-uv run pyinfra inventory.py tasks.docker.upgrade \
-  --limit gcp-01 --serial --dry
-uv run pyinfra inventory.py tasks.maintenance.run \
-  --limit gcp-01 --serial --yes
+uv run --locked pyinfra inventory.py tasks.docker.upgrade \
+  --limit cloud-01 --serial --dry
+uv run --locked pyinfra inventory.py tasks.maintenance.run \
+  --limit cloud-01 --serial --yes -vvv
 ```
 
 GCP DNS changes are a separate [IAP-guarded procedure](DNS.md).

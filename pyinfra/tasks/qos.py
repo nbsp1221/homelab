@@ -47,8 +47,9 @@ def limit_egress(rate_mbit: int) -> None:
         Command, command=f"systemctl show {SERVICE} -p NeedDaemonReload --value"
     )
     reload_unit = unit.will_change or pending_reload == "yes"
+    # A pending daemon reload alone does not invalidate a live traffic limit.
     restart_shaper = (
-        reload_unit or helper.will_change or not _rate_is_applied(rate_mbit)
+        unit.will_change or helper.will_change or not _rate_is_applied(rate_mbit)
     )
 
     systemd.service(

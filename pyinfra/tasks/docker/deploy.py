@@ -152,8 +152,8 @@ def upgrade() -> None:
     server.shell(
         name="Refresh APT metadata before upgrading Docker", commands=APT_REFRESH
     )
-    server.script(
+    script = Path(__file__).with_name("upgrade.sh").read_text()
+    server.shell(
         name="Upgrade installed, unheld Docker packages",
-        src=str(Path(__file__).parent / "upgrade.sh"),
-        args=DOCKER_PACKAGES,
+        commands=join(["bash", "-c", script, "upgrade.sh", *DOCKER_PACKAGES]),
     )

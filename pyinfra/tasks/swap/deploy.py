@@ -1,6 +1,8 @@
+import json
 import re
 from io import StringIO
 from pathlib import Path
+from shlex import join
 
 from pyinfra import host
 from pyinfra.api import deploy
@@ -49,7 +51,10 @@ def _existing_swap_is_valid(path: str, expected_bytes: int) -> bool:
 
 
 def _use_existing_swap(
-    path: str, expected_bytes: int, active: dict[str, int], persistent: list[list[str]]
+    path: str,
+    expected_bytes: int,
+    active: dict[str, int],
+    persistent: list[tuple[str, str]],
 ) -> bool:
     """Reuse a single correctly sized disk swap configured to start at boot."""
     sources = set(active) | {source for source, _ in persistent}
@@ -96,11 +101,15 @@ def _configure_disk_swap() -> None:
     entries = host.get_fact(
         Command,
         command=(
-            "findmnt --fstab --evaluate --types swap --raw --noheadings "
+            "findmnt --fstab --evaluate --types swap --json "
             "--output SOURCE,OPTIONS || test $? -eq 1"
         ),
     )
-    persistent = [line.split(maxsplit=1) for line in (entries or "").splitlines()]
+    persistent = []
+    for entry in json.loads(entries)["filesystems"] if entries else []:
+        if not entry["source"]:
+            raise DeployError("Cannot resolve an existing swap source in /etc/fstab")
+        persistent.append((entry["source"], entry["options"] or ""))
     if _use_existing_swap(path, expected_bytes, active, persistent):
         return
 
@@ -131,10 +140,10 @@ def _configure_disk_swap() -> None:
             raise DeployError(
                 f"Insufficient disk space for {size_mb} MiB swap at {path}"
             )
-        server.script(
+        script = Path(__file__).with_name("create.sh").read_text()
+        server.shell(
             name="Create and initialize the swap file before publishing it",
-            src=str(Path(__file__).parent / "create.sh"),
-            args=(path, str(size_mb)),
+            commands=join(["sh", "-c", script, "create.sh", path, str(size_mb)]),
         )
 
     files.file(

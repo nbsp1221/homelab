@@ -1,6 +1,5 @@
 import os
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -9,7 +8,7 @@ import pytest
 from tasks.docker import deploy as docker
 
 
-def test_upgrade_targets_installed_unheld_packages(tmp_path):
+def test_upgrade_targets_installed_unheld_packages(tmp_path, monkeypatch):
     scripts = {
         "apt-mark": "echo docker-ce:amd64",
         "dpkg-query": 'case "$3" in docker-ce|docker-ce-cli) echo installed ;; esac',
@@ -20,12 +19,11 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
         shim.write_text("#!/bin/sh\n" + body + "\n")
         shim.chmod(0o700)
     capture = tmp_path / "args"
+    shell = Mock()
+    monkeypatch.setattr(docker.server, "shell", shell)
+    docker.upgrade._inner()
     subprocess.run(
-        [
-            "bash",
-            Path(docker.__file__).parent / "upgrade.sh",
-            *docker.DOCKER_PACKAGES,
-        ],
+        ["sh", "-c", shell.call_args.kwargs["commands"]],
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",

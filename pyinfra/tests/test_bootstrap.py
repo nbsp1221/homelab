@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -104,6 +105,8 @@ def test_full_maintenance_on_simulated_host(arm_inventory):
     "device,size,options,reuse",
     [
         ("/swap.img", 4096, "sw", True),
+        ("/swap.img", 4096, None, True),
+        (None, 4096, "sw", False),
         ("/swap.img", 2048, "sw", False),
         ("/swap.img", 4096, "noauto,sw", False),
         ("/dev/zram0", 4096, "sw", False),
@@ -112,7 +115,9 @@ def test_full_maintenance_on_simulated_host(arm_inventory):
 def test_existing_swap_is_preserved(arm_inventory, device, size, options, reuse):
     responses = {
         "swapon --show=NAME,SIZE": f"{device} {size * 1024**2 - 65536}",
-        "findmnt --fstab": f"{device} {options}",
+        "findmnt --fstab": json.dumps(
+            {"filesystems": [{"source": device, "options": options}]}
+        ),
         "getconf PAGESIZE": "65536",
     }
     with arm_inventory.open("a") as inventory:
@@ -124,4 +129,4 @@ def test_existing_swap_is_preserved(arm_inventory, device, size, options, reuse)
     if reuse:
         assert "systemd-tmpfiles --create" in output
     else:
-        assert "Existing swap differs" in output
+        assert ("Existing swap differs" if device else "Cannot resolve") in output

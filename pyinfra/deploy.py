@@ -1,9 +1,16 @@
 from pyinfra import host
 
-from tasks import docker, packages, swap
+from tasks import docker, egress_shaping, system, tailscale
 
-packages.install()
+system.install_baseline_packages()
 
 if "cloud" in host.groups:
-    swap.configure_swap()
+    system.configure_swap()
+
+egress_shaping.configure()
+
+if "cloud" in host.groups:
     docker.install()
+
+if "oci" in host.groups:
+    tailscale.install()

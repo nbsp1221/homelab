@@ -5,10 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from tasks import docker
+from tasks.docker import deploy as docker
 
 
-def test_upgrade_targets_installed_unheld_packages(tmp_path):
+def test_upgrade_targets_installed_unheld_packages(tmp_path, monkeypatch):
     scripts = {
         "apt-mark": "echo docker-ce:amd64",
         "dpkg-query": 'case "$3" in docker-ce|docker-ce-cli) echo installed ;; esac',
@@ -19,8 +19,11 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
         shim.write_text("#!/bin/sh\n" + body + "\n")
         shim.chmod(0o700)
     capture = tmp_path / "args"
+    shell = Mock()
+    monkeypatch.setattr(docker.server, "shell", shell)
+    docker.upgrade._inner()
     subprocess.run(
-        ["sh", "-ec", docker.build_upgrade_command()],
+        ["sh", "-c", shell.call_args.kwargs["commands"]],
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
@@ -181,11 +184,16 @@ def test_install_rejects_distribution_compose_before_any_apt_operation(monkeypat
 
 
 @pytest.mark.parametrize(
-    ("missing_compose", "key_owner", "force_download"),
-    [(False, "root", False), (True, "root", True), (False, "operator", True)],
+    ("missing_compose", "key_owner", "source_changed", "force_download"),
+    [
+        (False, "root", False, False),
+        (True, "root", False, True),
+        (False, "operator", False, True),
+        (False, "root", True, False),
+    ],
 )
-def test_reapply_downloads_the_key_only_when_needed(
-    monkeypatch, missing_compose, key_owner, force_download
+def test_reapply_refreshes_only_missing_packages_or_changed_repository(
+    monkeypatch, missing_compose, key_owner, source_changed, force_download
 ):
     installed = {
         package: ["1"]
@@ -208,16 +216,20 @@ def test_reapply_downloads_the_key_only_when_needed(
         "host",
         SimpleNamespace(data={}, get_fact=lambda fact, **kwargs: facts[fact]),
     )
-    packages, download = Mock(), Mock()
+    packages = Mock()
+    download = Mock(return_value=SimpleNamespace(will_change=force_download))
+    source = Mock(return_value=SimpleNamespace(will_change=source_changed))
     monkeypatch.setattr(docker.apt, "packages", packages)
-    monkeypatch.setattr(docker.apt, "sources_file", Mock())
+    monkeypatch.setattr(docker.apt, "sources_file", source)
     monkeypatch.setattr(docker.files, "directory", Mock())
     monkeypatch.setattr(docker.files, "download", download)
     monkeypatch.setattr(docker.systemd, "service", Mock())
 
     docker.install._inner()
 
-    assert packages.call_count == 1
+    prerequisites, engine = [op.kwargs for op in packages.call_args_list]
+    assert prerequisites["update"] is False
+    assert engine["update"] is (missing_compose or force_download or source_changed)
     assert download.call_args.kwargs["force"] is force_download
     assert download.call_args.kwargs["user"] == "root"
     assert download.call_args.kwargs["group"] == "root"

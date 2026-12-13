@@ -70,6 +70,22 @@ def test_oci_setup_on_simulated_arm_host(arm_inventory, entry, initial):
     assert any(line.endswith(" upgrade") for line in output.splitlines()) == initial
 
 
+def test_registration_failure_keeps_fallback_and_timer(arm_inventory):
+    with arm_inventory.open("a") as inventory:
+        inventory.write(
+            'oci[0][1]["fake_responses"]["homelab-egress-qos --register"] = '
+            '{"success": False, "stderr": "vnStat database locked"}\n'
+        )
+
+    result = run_fake(arm_inventory, "deploy.py")
+    output = result.stdout + result.stderr
+    assert "vnStat database locked" in output
+    assert result.returncode == 0, output
+    assert "systemctl start homelab-egress-qos.service" in output
+    assert "systemctl start homelab-egress-qos.timer" in output
+    assert "systemctl start docker.service" in output
+
+
 def test_host_can_skip_egress_limit(arm_inventory):
     with arm_inventory.open("a") as inventory:
         inventory.write('oci[0][1]["egress_shaping"] = None\n')

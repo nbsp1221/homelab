@@ -91,6 +91,8 @@ def configure() -> None:
         server.shell(
             name="Register the default uplink with vnStat",
             commands=f"{HELPER} --register",
+            # Still start the fallback and timer when accounting is unavailable.
+            _ignore_errors=True,
         )
 
     unit = files.template(

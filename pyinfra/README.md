@@ -156,7 +156,9 @@ interface-specific overrides before deployment.
 does not backfill earlier transfers. An empty monthly history with a fresh
 zero TX total starts at the first tier immediately. Missing, invalid or stale
 data (over three minutes) or a stopped daemon selects 2 Mbit/s until the
-next healthy check. The timer can lag behind traffic or stop altogether.
+next healthy check. If uplink registration fails, deployment warns and
+continues. Rerun the task to register a missing interface after recovery.
+The timer can lag behind traffic or stop altogether.
 Local TX includes internal traffic and excludes other hosts. Keep provider
 billing alerts enabled.
 

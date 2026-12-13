@@ -5,9 +5,10 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+UTC = timezone.utc  # noqa: UP017 - Ubuntu 22.04 runs Python 3.10
 POLICY = Path("/etc/homelab-egress-qos.json")
 HANDLE = "1a30:"
 BYTES_PER_MBIT = 1_000_000 // 8
@@ -53,15 +54,33 @@ def default_uplink() -> str:
     return devices.pop()
 
 
+def register_uplink(interface, check):
+    tracked = subprocess.check_output(["vnstat", "--dbiflist", "1"], text=True)
+    if interface in tracked.splitlines():
+        return 0
+    if check:
+        return 1
+    subprocess.run(["vnstat", "--add", "-i", interface], check=True)
+    # Start counting now even when automatic database rescans are disabled.
+    subprocess.run(["systemctl", "reload-or-restart", "vnstat"], check=True)
+    return 0
+
+
 def monthly_tx_bytes(interface, now):
     subprocess.run(
         ["systemctl", "is-active", "--quiet", "vnstat"], check=True, timeout=5
     )
-    data = json_output("vnstat", "-i", interface, "--json", "m", "1")
+    data = json_output("env", "TZ=UTC", "vnstat", "-i", interface, "--json", "m", "1")
     stats = data["interfaces"][0]
     if stats["name"] != interface:
         raise ValueError("Unexpected vnStat interface")
-    age = now.timestamp() - stats["updated"]["timestamp"]
+    updated = stats["updated"]
+    timestamp = updated.get("timestamp")
+    if timestamp is None:  # vnStat 2.9 reports UTC with minute precision.
+        timestamp = datetime(
+            **updated["date"], **updated["time"], tzinfo=UTC
+        ).timestamp()
+    age = now.timestamp() - timestamp
     if not 0 <= age <= MAX_AGE_SECONDS:
         raise ValueError(f"Stale vnStat sample (age {age:.0f}s)")
     traffic = stats["traffic"]
@@ -80,18 +99,19 @@ def monthly_tx_bytes(interface, now):
     return tx
 
 
-def target_rate(interface):
+def target_policy(interface: str) -> tuple[bool, int | None]:
     try:
         policy = json.loads(POLICY.read_text())
         validate_policy(policy)
         if not policy:
-            return None
+            return False, None
         if len(policy) == 1:
-            return policy[0]["rate_mbit"]
+            return True, policy[0]["rate_mbit"]
         used = monthly_tx_bytes(interface, datetime.now(UTC))
-        return next(
+        rate = next(
             t["rate_mbit"] for t in reversed(policy) if used >= t["after_tb"] * 10**12
         )
+        return True, rate
     except (
         OSError,
         ValueError,
@@ -101,7 +121,7 @@ def target_rate(interface):
         subprocess.SubprocessError,
     ) as error:
         print(f"Using {FALLBACK_MBIT} Mbit/s fallback: {error}", file=sys.stderr)
-        return FALLBACK_MBIT
+        return True, FALLBACK_MBIT
 
 
 def install_token_bucket(interface: str, rate_mbit: int) -> None:
@@ -117,13 +137,16 @@ def install_token_bucket(interface: str, rate_mbit: int) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--register", action="store_true")
     args = parser.parse_args()
     interface = default_uplink()
-    rate = target_rate(interface)
+    if args.register:
+        return register_uplink(interface, args.check)
+    enabled, rate = target_policy(interface)
     qdiscs = json_output("tc", "-j", "-d", "qdisc", "show", "dev", interface)
     root = next((qdisc for qdisc in qdiscs if qdisc.get("root")), {})
     managed = root.get("kind") == "tbf" and root.get("handle") == HANDLE
-    if not managed and root.get("handle", "0:") != "0:":
+    if enabled and not managed and root.get("handle", "0:") != "0:":
         raise SystemExit(
             f"Existing root qdisc on {interface} is not managed by homelab"
         )

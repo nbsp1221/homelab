@@ -6,7 +6,7 @@ from pyinfra import host
 from pyinfra.api import deploy
 from pyinfra.facts.deb import DebPackages
 from pyinfra.facts.server import Command
-from pyinfra.operations import apt, files, systemd
+from pyinfra.operations import apt, files, server, systemd
 
 from .apply import POLICY, validate_policy
 
@@ -28,10 +28,12 @@ def _configure_accounting():
         "BandwidthDetection": 0,
         "MaxBandwidth": 0,
     }.items():
+        # vnStat accepts mixed case and either whitespace or '=' after a key.
+        pattern = "".join(f"[{c.lower()}{c.upper()}]" for c in key)
         setting = files.line(
             name=f"Configure vnStat {key}",
             path="/etc/vnstat.conf",
-            line=rf"^[[:space:]]*{key}[[:space:]].*$",
+            line=rf"^[[:space:]]*{pattern}[[:space:]=].*$",
             replace=f"{key} {value}",
             extended_regex=True,
         )
@@ -52,7 +54,9 @@ def configure() -> None:
         return
     validate_policy(policy)
     dynamic = len(policy) > 1
-    packages = ["iproute2", "vnstat"] if dynamic else ["iproute2"]
+    packages = ["iproute2", "python3"]
+    if dynamic:
+        packages.append("vnstat")
     apt.packages(
         name="Install uplink tools",
         packages=packages,
@@ -78,6 +82,17 @@ def configure() -> None:
         group="root",
         mode="0755",
     )
+    register = dynamic and (
+        helper.will_change
+        or host.get_fact(Command, command=f"{HELPER} --register --check; echo $?")
+        != "0"
+    )
+    if register:
+        server.shell(
+            name="Register the default uplink with vnStat",
+            commands=f"{HELPER} --register",
+        )
+
     unit = files.template(
         name="Apply the egress policy at boot",
         src=str(ASSETS / "egress-shaping.service.j2"),
@@ -105,7 +120,9 @@ def configure() -> None:
     changed = unit.will_change or helper.will_change or config.will_change
     # A completed oneshot is normally inactive. Only start it when work is due.
     apply_now = (
-        changed or host.get_fact(Command, command=f"{HELPER} --check; echo $?") != "0"
+        changed
+        or register
+        or host.get_fact(Command, command=f"{HELPER} --check; echo $?") != "0"
     )
     systemd.service(
         name="Reconcile the live uplink policy",

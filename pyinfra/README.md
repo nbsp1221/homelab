@@ -145,8 +145,9 @@ Host traffic, Docker forwarding and encrypted Tailscale traffic share it
 when they leave through that uplink. Receive traffic is unaffected.
 
 The service applies the policy at boot. For multiple tiers a systemd timer
-checks the current UTC calendar month every minute. The task configures
-vnStat globally to sample every 20 seconds and save every minute. It disables
+checks the current UTC calendar month every minute. The task registers the
+default uplink with vnStat if missing and configures vnStat globally to
+sample every 20 seconds and save every minute. It disables
 bandwidth estimation and the speed ceiling so a virtual NIC's reported
 speed cannot silently exclude high-volume samples. Check any existing
 interface-specific overrides before deployment.

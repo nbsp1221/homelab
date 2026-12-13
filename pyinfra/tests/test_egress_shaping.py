@@ -39,6 +39,8 @@ def test_reconcile_unchanged_files(monkeypatch, pending, check, reload_units, re
 
     deploy.configure._inner()
 
+    assert "python3" in deploy.apt.packages.call_args.kwargs["packages"]
+    assert deploy.apt.packages.call_args.kwargs["update"]
     unit = next(
         c.kwargs
         for c in service.call_args_list
@@ -63,7 +65,9 @@ def uplink(monkeypatch, tmp_path):
     path = tmp_path / "policy.json"
     path.write_text(json.dumps(POLICY))
     monkeypatch.setattr(apply, "POLICY", path)
-    monkeypatch.setattr(apply, "datetime", Mock(now=Mock(return_value=NOW)))
+    monkeypatch.setattr(
+        apply, "datetime", Mock(wraps=datetime, now=Mock(return_value=NOW))
+    )
     monkeypatch.setattr(sys, "argv", ["shaper"])
     month = {"date": {"year": 2026, "month": 1}, "tx": TB, "rx": 9 * TB}
     stats = {
@@ -76,13 +80,14 @@ def uplink(monkeypatch, tmp_path):
     def output(command, *args):
         if command == "ip":
             return [{"dev": "eth0"}]
-        if command == "vnstat":
+        if command == "env":
+            assert args[:2] == ("TZ=UTC", "vnstat")
             return {"interfaces": [stats]}
         assert command == "tc"
         return [{"root": True, **state["root"]}]
 
     def run(command, **kwargs):
-        if command[0] == "systemctl":
+        if command[:2] == ["systemctl", "is-active"]:
             if state.get("stopped"):
                 raise subprocess.CalledProcessError(3, command)
         else:
@@ -140,6 +145,38 @@ def test_unusable_accounting_limits_egress(uplink, failure, capsys):
     assert apply.main() == 0
     assert "2mbit" in uplink["commands"][0]
     assert "fallback" in capsys.readouterr().err
+
+
+def test_vnstat_29_uses_utc_date_and_time(uplink):
+    uplink["stats"]["updated"] = {
+        "date": {"year": 2026, "month": 1, "day": 1},
+        "time": {"hour": 0, "minute": 0},
+    }
+    assert apply.main() == 0
+    assert "40mbit" in uplink["commands"][0]
+
+
+def test_register_only_missing_uplink(uplink, monkeypatch):
+    tracked = Mock(return_value="eth01\nveth0\n")
+    monkeypatch.setattr(apply.subprocess, "check_output", tracked)
+    monkeypatch.setattr(sys, "argv", ["shaper", "--register", "--check"])
+    assert apply.main() == 1
+    assert not uplink["commands"]
+    monkeypatch.setattr(sys, "argv", ["shaper", "--register"])
+    assert apply.main() == 0
+    tracked.return_value += "eth0\n"
+    assert apply.main() == 0
+    assert uplink["commands"] == [
+        ["vnstat", "--add", "-i", "eth0"],
+        ["systemctl", "reload-or-restart", "vnstat"],
+    ]
+
+
+def test_disabled_policy_leaves_foreign_root_alone(uplink):
+    apply.POLICY.write_text("[]")
+    uplink["root"] = {"kind": "fq_codel", "handle": "42:"}
+    assert apply.main() == 0
+    assert not uplink["commands"]
 
 
 def test_fresh_counter_starts_unlimited(uplink):

@@ -7,9 +7,7 @@ system.install_baseline_packages()
 if "cloud" in host.groups:
     system.configure_swap()
 
-rate_mbit = host.data.get("egress_rate_mbit")
-if rate_mbit is not None:
-    egress_shaping.configure(rate_mbit=rate_mbit)
+egress_shaping.configure()
 
 if "cloud" in host.groups:
     docker.install()

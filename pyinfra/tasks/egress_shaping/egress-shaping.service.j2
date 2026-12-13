@@ -1,13 +1,12 @@
 [Unit]
-Description=Limit total uplink egress
+Description=Apply the uplink egress policy
 Wants=network-online.target
-After=network-online.target
+After=network-online.target vnstat.service
 Before=docker.service tailscaled.service
 
 [Service]
 Type=oneshot
-ExecStart={{ helper_path }} {{ rate_mbit }}
-RemainAfterExit=yes
+ExecStart={{ helper_path }}
 
 [Install]
 WantedBy=multi-user.target

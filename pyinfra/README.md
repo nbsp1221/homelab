@@ -106,6 +106,7 @@ uv run --locked pyinfra inventory.py tasks.system.configure_swap --limit cloud-0
 | `tasks.system.configure_swap` | `swapon --show` lists one disk swap with the expected size and a matching boot entry. For hosts using zswap, `cat /sys/module/zswap/parameters/enabled` reports `Y` after reboot. |
 | `tasks.system.upgrade_packages` | APT refreshes its index and upgrades eligible installed packages. |
 | `tasks.system.install_baseline_packages` | `apt-mark showmanual` includes the packages selected in the inventory. An empty selection skips this task. |
+| `tasks.egress_shaping.configure` | Check the [monthly TX policy](#uplink-egress-limit), the live root qdisc and the timer. |
 | `tasks.docker.install` | `docker info` and `docker compose version` work in a new login session. |
 | `tasks.tailscale.install` | `systemctl is-active tailscaled` reports `active`. A fresh install still requires a separate login to join the tailnet. |
 
@@ -125,22 +126,59 @@ pool defaults. A systemd tmpfiles rule reapplies the setting at boot.
 
 ### Uplink egress limit
 
-Set a positive integer `egress_rate_mbit` in group data or a host's inventory
-entry, for example `("edge.example", {"egress_rate_mbit": 20})`. The baseline
-passes that rate to `tasks.egress_shaping.configure(rate_mbit=...)`. A host without
-this setting skips the task.
+Set `egress_shaping` in group or host data. The OCI policy uses decimal
+terabytes of outbound traffic on the single IPv4/IPv6 default uplink.
 
-The task expects one uplink for the IPv4/IPv6 default routes in the main
-routing table. It installs a systemd service that applies a Linux token bucket
-to that device at boot. Host traffic, forwarded Docker bridge traffic and
-encrypted Tailscale traffic share the rate when they leave through that device.
-Receive traffic is unaffected. Other interfaces or policy-routed uplinks need
-separate consideration. Removing the inventory setting alone does not remove
-a previously applied limit.
+```python
+egress_shaping = [
+    {"after_tb": 0, "rate_mbit": None},
+    {"after_tb": 3, "rate_mbit": 300},
+    {"after_tb": 5, "rate_mbit": 100},
+    {"after_tb": 8, "rate_mbit": 20},
+    {"after_tb": 9, "rate_mbit": 2},
+]
+```
 
-After deployment, check `systemctl status homelab-egress-qos.service` and
-`tc -s qdisc show dev <uplink>` on the managed host. The root qdisc should
-report `tbf` and the configured rate.
+Start at zero and list thresholds in ascending order. The last threshold
+reached selects the speed in Mbit/s. `None` releases the managed limit.
+Host traffic, Docker forwarding and encrypted Tailscale traffic share it
+when they leave through that uplink. Receive traffic is unaffected.
+
+The service applies the policy at boot. For multiple tiers a systemd timer
+checks the current UTC calendar month every minute. The task configures
+vnStat globally to sample every 20 seconds and save every minute. It disables
+bandwidth estimation and the speed ceiling so a virtual NIC's reported
+speed cannot silently exclude high-volume samples. Check any existing
+interface-specific overrides before deployment.
+
+**Accounting starts with the data available to vnStat.** A mid-month install
+does not backfill earlier transfers. An empty monthly history with a fresh
+zero TX total starts at the first tier immediately. Missing, invalid or stale
+data (over three minutes) or a stopped daemon selects 2 Mbit/s until the
+next healthy check. The timer can lag behind traffic or stop altogether.
+Local TX includes internal traffic and excludes other hosts. Keep provider
+billing alerts enabled.
+
+To migrate a fixed `egress_rate_mbit` override, replace it with one tier,
+for example `egress_shaping = [{"after_tb": 0, "rate_mbit": 20}]`.
+The task reuses the installed service and helper. One tier needs no timer.
+Set `egress_shaping = []` and deploy to disable the service and timer and
+release the managed limit. This preserves vnStat history. Omitting the key
+or setting the entire policy to `None` skips management.
+
+On the managed host, replace `<uplink>` with the default route's device.
+
+```bash
+ip route show default
+vnstat -i <uplink> --json m 1
+systemctl list-timers homelab-egress-qos.timer
+journalctl -u homelab-egress-qos.service -n 10
+tc -s qdisc show dev <uplink>
+```
+
+A completed oneshot normally shows as inactive. A limited uplink has a
+`tbf` root with handle `1a30:`. The helper preserves unrelated custom roots
+and reports a conflict instead of replacing them.
 
 ### First boot
 

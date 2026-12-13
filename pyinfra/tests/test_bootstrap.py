@@ -61,6 +61,8 @@ def test_oci_setup_on_simulated_arm_host(arm_inventory, entry, initial):
     assert "systemctl start tailscaled.service" in output
     assert "systemctl start docker.service" in output
     assert "systemctl start homelab-egress-qos.service" in output
+    assert "systemctl start homelab-egress-qos.timer" in output
+    assert "systemctl enable vnstat.service" in output
     assert "systemd-tmpfiles --create" in output
     assert "tailscale up" not in output
     assert "/sbin/swapon /swapfile" in output
@@ -69,7 +71,7 @@ def test_oci_setup_on_simulated_arm_host(arm_inventory, entry, initial):
 
 def test_host_can_skip_egress_limit(arm_inventory):
     with arm_inventory.open("a") as inventory:
-        inventory.write('oci[0][1]["egress_rate_mbit"] = None\n')
+        inventory.write('oci[0][1]["egress_shaping"] = None\n')
 
     result = run_fake(arm_inventory, "deploy.py")
     output = result.stdout + result.stderr

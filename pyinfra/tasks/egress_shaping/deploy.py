@@ -1,28 +1,75 @@
+import json
+from io import StringIO
 from pathlib import Path
 
 from pyinfra import host
 from pyinfra.api import deploy
+from pyinfra.facts.deb import DebPackages
 from pyinfra.facts.server import Command
 from pyinfra.operations import apt, files, systemd
 
+from .apply import POLICY, validate_policy
+
 ASSETS = Path(__file__).parent
+# Reuse the installed unit and helper so upgrades replace the old fixed policy.
 HELPER = "/usr/local/sbin/homelab-egress-qos"
 SERVICE = "homelab-egress-qos.service"
+TIMER = "homelab-egress-qos.timer"
 
 
-def _rate_is_applied(rate_mbit: int) -> bool:
-    # An active oneshot service can outlive the kernel rule it installed.
-    exit_code = host.get_fact(Command, command=f"{HELPER} {rate_mbit} --check; echo $?")
-    return exit_code == "0"
+def _configure_accounting():
+    changed = False
+    for key, value in {
+        "UpdateInterval": 20,
+        "SaveInterval": 1,
+        "MonthRotate": 1,
+        "UseUTC": 1,
+        # Virtual NICs can exceed the default 1 Gbit/s fallback. Count every delta.
+        "BandwidthDetection": 0,
+        "MaxBandwidth": 0,
+    }.items():
+        setting = files.line(
+            name=f"Configure vnStat {key}",
+            path="/etc/vnstat.conf",
+            line=rf"^[[:space:]]*{key}[[:space:]].*$",
+            replace=f"{key} {value}",
+            extended_regex=True,
+        )
+        changed |= setting.will_change
+    systemd.service(
+        name="Record monthly traffic",
+        service="vnstat",
+        enabled=True,
+        running=True,
+        restarted=changed,
+    )
 
 
-@deploy("Limit uplink egress")
-def configure(rate_mbit: int) -> None:
-    if type(rate_mbit) is not int or rate_mbit <= 0:
-        raise ValueError("rate_mbit must be a positive integer")
+@deploy("Shape uplink egress")
+def configure() -> None:
+    policy = host.data.get("egress_shaping")
+    if policy is None:
+        return
+    validate_policy(policy)
+    dynamic = len(policy) > 1
+    packages = ["iproute2", "vnstat"] if dynamic else ["iproute2"]
+    apt.packages(
+        name="Install uplink tools",
+        packages=packages,
+        update=not set(packages).issubset(host.get_fact(DebPackages)),
+        extra_install_args="--no-remove",
+    )
+    if dynamic:
+        _configure_accounting()
 
-    apt.packages(name="Install Linux traffic control", packages=["iproute2"])
-
+    config = files.put(
+        name="Set the egress tiers",
+        src=StringIO(json.dumps(policy) + "\n"),
+        dest=str(POLICY),
+        user="root",
+        group="root",
+        mode="0644",
+    )
     helper = files.put(
         name="Install the uplink shaper",
         src=str(ASSETS / "apply.py"),
@@ -32,31 +79,46 @@ def configure(rate_mbit: int) -> None:
         mode="0755",
     )
     unit = files.template(
-        name="Persist the egress limit at boot",
+        name="Apply the egress policy at boot",
         src=str(ASSETS / "egress-shaping.service.j2"),
         dest=f"/etc/systemd/system/{SERVICE}",
         helper_path=HELPER,
-        rate_mbit=rate_mbit,
+        user="root",
+        group="root",
+        mode="0644",
+    )
+    timer = files.put(
+        name="Install the egress timer",
+        src=str(ASSETS / "egress-shaping.timer"),
+        dest=f"/etc/systemd/system/{TIMER}",
         user="root",
         group="root",
         mode="0644",
     )
 
-    # Also finish a pending reload if an earlier deploy stopped after writing the unit.
-    pending_reload = host.get_fact(
-        Command, command=f"systemctl show {SERVICE} -p NeedDaemonReload --value"
+    pending = host.get_fact(
+        Command, command=f"systemctl show {SERVICE} {TIMER} -p NeedDaemonReload --value"
     )
-    reload_unit = unit.will_change or pending_reload == "yes"
-    # A pending daemon reload alone does not invalidate a live traffic limit.
-    restart_shaper = (
-        unit.will_change or helper.will_change or not _rate_is_applied(rate_mbit)
+    reload_units = (
+        unit.will_change or timer.will_change or "yes" in (pending or "").splitlines()
     )
-
+    changed = unit.will_change or helper.will_change or config.will_change
+    # A completed oneshot is normally inactive. Only start it when work is due.
+    apply_now = (
+        changed or host.get_fact(Command, command=f"{HELPER} --check; echo $?") != "0"
+    )
     systemd.service(
-        name="Enable and apply the uplink limit",
+        name="Reconcile the live uplink policy",
         service=SERVICE,
-        enabled=True,
-        running=True,
-        daemon_reload=reload_unit,
-        restarted=restart_shaper,
+        enabled=bool(policy),
+        running=True if apply_now else None,
+        restarted=apply_now,
+        daemon_reload=reload_units,
+    )
+    systemd.service(
+        name="Schedule monthly usage checks",
+        service=TIMER,
+        enabled=dynamic,
+        running=dynamic,
+        restarted=dynamic and timer.will_change,
     )

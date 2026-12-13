@@ -1,4 +1,7 @@
+import json
+import subprocess
 import sys
+from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
@@ -7,65 +10,166 @@ from tasks.egress_shaping import apply, deploy
 
 
 @pytest.mark.parametrize(
-    "pending,check,reload_unit,restart",
+    "pending,check,reload_units,restart",
     [
         ("no", "0", False, False),
         ("yes", "0", True, False),
         ("no", "1", False, True),
-        ("yes", "1", True, True),
+        ("no\n\nyes", "1", True, True),
     ],
 )
-def test_reconcile_unchanged_files(monkeypatch, pending, check, reload_unit, restart):
-    def get_fact(fact, command):
+def test_reconcile_unchanged_files(monkeypatch, pending, check, reload_units, restart):
+    def get_fact(fact, command=""):
+        if fact is deploy.DebPackages:
+            return {"iproute2": []}
         if "NeedDaemonReload" in command:
             return pending
         assert "--check" in command
         return check
 
-    monkeypatch.setattr(deploy, "host", Mock(get_fact=get_fact))
+    data = {"egress_shaping": [{"after_tb": 0, "rate_mbit": 20}]}
+    monkeypatch.setattr(deploy, "host", Mock(get_fact=get_fact, data=data))
     monkeypatch.setattr(deploy.apt, "packages", Mock())
-    monkeypatch.setattr(deploy.files, "put", Mock(return_value=Mock(will_change=False)))
-    monkeypatch.setattr(
-        deploy.files, "template", Mock(return_value=Mock(will_change=False))
-    )
+    for method in ("put", "template"):
+        monkeypatch.setattr(
+            deploy.files, method, Mock(return_value=Mock(will_change=False))
+        )
     service = Mock()
     monkeypatch.setattr(deploy.systemd, "service", service)
 
-    deploy.configure._inner(rate_mbit=20)
+    deploy.configure._inner()
 
-    assert service.call_args.kwargs["daemon_reload"] is reload_unit
-    assert service.call_args.kwargs["restarted"] is restart
+    unit = next(
+        c.kwargs
+        for c in service.call_args_list
+        if c.kwargs["service"].endswith(".service")
+    )
+    assert unit["daemon_reload"] is reload_units
+    assert unit["restarted"] is restart
+    assert unit["running"] is (True if restart else None)
+
+
+TB = 10**12
+POLICY = [
+    {"after_tb": 0, "rate_mbit": None},
+    {"after_tb": 1, "rate_mbit": 40},
+    {"after_tb": 2, "rate_mbit": 10},
+]
+NOW = datetime(2026, 1, 1, 0, 1, tzinfo=UTC)
 
 
 @pytest.fixture
-def traffic_control(monkeypatch):
-    tc = Mock()
-    monkeypatch.setattr(apply, "default_uplink", lambda: "eth0")
-    monkeypatch.setattr(apply, "json_output", tc.show)
-    monkeypatch.setattr(apply.subprocess, "run", tc.run)
-    return tc
+def uplink(monkeypatch, tmp_path):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(POLICY))
+    monkeypatch.setattr(apply, "POLICY", path)
+    monkeypatch.setattr(apply, "datetime", Mock(now=Mock(return_value=NOW)))
+    monkeypatch.setattr(sys, "argv", ["shaper"])
+    month = {"date": {"year": 2026, "month": 1}, "tx": TB, "rx": 9 * TB}
+    stats = {
+        "name": "eth0",
+        "updated": {"timestamp": NOW.timestamp()},
+        "traffic": {"month": [month]},
+    }
+    state = {"root": {}, "month": month, "stats": stats, "commands": []}
+
+    def output(command, *args):
+        if command == "ip":
+            return [{"dev": "eth0"}]
+        if command == "vnstat":
+            return {"interfaces": [stats]}
+        assert command == "tc"
+        return [{"root": True, **state["root"]}]
+
+    def run(command, **kwargs):
+        if command[0] == "systemctl":
+            if state.get("stopped"):
+                raise subprocess.CalledProcessError(3, command)
+        else:
+            state["commands"].append(command)
+
+    monkeypatch.setattr(apply, "json_output", output)
+    monkeypatch.setattr(apply.subprocess, "run", run)
+    return state
 
 
 @pytest.mark.parametrize(
-    "root,expected",
-    [
-        ({}, 1),
-        ({"kind": "tbf", "handle": "1a30:", "options": {"rate": 1_250_000}}, 1),
-        ({"kind": "tbf", "handle": "1a30:", "options": {"rate": 2_500_000}}, 0),
-    ],
+    "tx,rate", [(0, None), (TB - 1, None), (TB, 40), (2 * TB - 1, 40), (2 * TB, 10)]
 )
-def test_check_live_rate(monkeypatch, traffic_control, root, expected):
-    monkeypatch.setattr(sys, "argv", ["shaper", "20", "--check"])
-    traffic_control.show.return_value = [{"root": True, **root}]
+def test_only_monthly_tx_selects_the_tier(uplink, tx, rate):
+    uplink["month"]["tx"] = tx
+    assert apply.main() == 0
+    if rate is None:
+        assert not uplink["commands"]
+    else:
+        (command,) = uplink["commands"]
+        assert command[:3] == ["tc", "qdisc", "replace"]
+        assert f"{rate}mbit" in command
 
+
+@pytest.mark.parametrize("actual,expected", [(None, 1), (20, 1), (40, 0)])
+def test_read_only_check_and_repair(uplink, monkeypatch, actual, expected):
+    if actual:
+        uplink["root"] = {
+            "kind": "tbf",
+            "handle": "1a30:",
+            "options": {"rate": actual * 125_000},
+        }
+    monkeypatch.setattr(sys, "argv", ["shaper", "--check"])
     assert apply.main() == expected
-    traffic_control.run.assert_not_called()
+    assert not uplink["commands"]
+    monkeypatch.setattr(sys, "argv", ["shaper"])
+    assert apply.main() == 0
+    assert len(uplink["commands"]) == expected
 
 
-def test_preserve_unmanaged_root_qdisc(monkeypatch, traffic_control):
-    monkeypatch.setattr(sys, "argv", ["shaper", "20"])
-    traffic_control.show.return_value = [{"root": True, "kind": "tbf", "handle": "42:"}]
+@pytest.mark.parametrize(
+    "failure", ["stopped", "stale", "missing", "invalid", "old_month"]
+)
+def test_unusable_accounting_limits_egress(uplink, failure, capsys):
+    if failure == "stopped":
+        uplink["stopped"] = True
+    elif failure == "stale":
+        uplink["stats"]["updated"]["timestamp"] -= 300
+    elif failure == "missing":
+        uplink["stats"]["traffic"] = {"month": [], "total": {"tx": 1}}
+    elif failure == "invalid":
+        uplink["month"]["tx"] = -1
+    else:
+        uplink["month"]["date"] = {"year": 2025, "month": 12}
+    assert apply.main() == 0
+    assert "2mbit" in uplink["commands"][0]
+    assert "fallback" in capsys.readouterr().err
 
+
+def test_fresh_counter_starts_unlimited(uplink):
+    uplink["stats"]["traffic"] = {"month": [], "total": {"tx": 0}}
+    assert apply.main() == 0
+    assert not uplink["commands"]
+
+
+def test_new_month_releases_only_managed_limit(uplink):
+    uplink["root"] = {"kind": "tbf", "handle": "1a30:", "options": {"rate": 250_000}}
+    uplink["month"]["tx"] = 0
+    assert apply.main() == 0
+    (command,) = uplink["commands"]
+    assert command[:3] == ["tc", "qdisc", "del"]
+    assert "1a30:" in command
+
+
+@pytest.mark.parametrize("usage", [0, TB])
+def test_preserve_unmanaged_root_qdisc(uplink, usage):
+    uplink["root"] = {"kind": "tbf", "handle": "42:"}
+    uplink["month"]["tx"] = usage
     with pytest.raises(SystemExit, match="not managed"):
         apply.main()
-    traffic_control.run.assert_not_called()
+    assert not uplink["commands"]
+
+
+@pytest.mark.parametrize(
+    "policy", [POLICY[1:], POLICY + POLICY, [{"after_tb": 0, "rate_mbit": 0}]]
+)
+def test_reject_invalid_tiers_before_install(policy, monkeypatch):
+    monkeypatch.setattr(deploy, "host", Mock(data={"egress_shaping": policy}))
+    with pytest.raises(ValueError):
+        deploy.configure._inner()

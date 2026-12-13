@@ -1,0 +1,13 @@
+version: 1
+review:
+  instructions:
+    - >-
+      Trace each finding through a supported workflow. Explain how the triggering
+      state can arise, which safeguards apply, and what harm survives them.
+      A synthetic failure demonstrates a consequence. Assess its likelihood
+      separately and state any assumptions.
+    - >-
+      Weigh the expected harm and recovery cost against the smallest fix and
+      its ongoing maintenance. Omit speculative hardening when the added
+      complexity outweighs the benefit. Report credible high-impact risks
+      such as loss of data or trust even when rare or never observed locally.

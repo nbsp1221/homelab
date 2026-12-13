@@ -1,5 +1,9 @@
 # Repository instructions
 
+## Code review
+
+Follow the [repository review criteria](.github/leverframe.yml) when reporting and evaluating findings.
+
 ## Testing
 
 - Test an observable contract through the normal entry point. Assert results or required effects at boundaries such as Docker, the filesystem, and network protocols. Replace external dependencies when needed for isolation.

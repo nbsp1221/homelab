@@ -5,7 +5,7 @@ from pyinfra.api import deploy
 from pyinfra.facts.server import Command
 from pyinfra.operations import apt, files, systemd
 
-ASSETS = Path(__file__).parent / "files"
+ASSETS = Path(__file__).parent
 HELPER = "/usr/local/sbin/homelab-egress-qos"
 SERVICE = "homelab-egress-qos.service"
 
@@ -17,7 +17,7 @@ def _rate_is_applied(rate_mbit: int) -> bool:
 
 
 @deploy("Limit uplink egress")
-def limit_egress(rate_mbit: int) -> None:
+def configure(rate_mbit: int) -> None:
     if type(rate_mbit) is not int or rate_mbit <= 0:
         raise ValueError("rate_mbit must be a positive integer")
 
@@ -25,7 +25,7 @@ def limit_egress(rate_mbit: int) -> None:
 
     helper = files.put(
         name="Install the uplink shaper",
-        src=str(ASSETS / "egress_qos.py"),
+        src=str(ASSETS / "apply.py"),
         dest=HELPER,
         user="root",
         group="root",
@@ -33,7 +33,7 @@ def limit_egress(rate_mbit: int) -> None:
     )
     unit = files.template(
         name="Persist the egress limit at boot",
-        src=str(ASSETS / f"{SERVICE}.j2"),
+        src=str(ASSETS / "egress-shaping.service.j2"),
         dest=f"/etc/systemd/system/{SERVICE}",
         helper_path=HELPER,
         rate_mbit=rate_mbit,

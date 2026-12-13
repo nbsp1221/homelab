@@ -3,8 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tasks import qos
-from tasks.files import egress_qos
+from tasks.egress_shaping import apply, deploy
 
 
 @pytest.mark.parametrize(
@@ -23,16 +22,16 @@ def test_reconcile_unchanged_files(monkeypatch, pending, check, reload_unit, res
         assert "--check" in command
         return check
 
-    monkeypatch.setattr(qos, "host", Mock(get_fact=get_fact))
-    monkeypatch.setattr(qos.apt, "packages", Mock())
-    monkeypatch.setattr(qos.files, "put", Mock(return_value=Mock(will_change=False)))
+    monkeypatch.setattr(deploy, "host", Mock(get_fact=get_fact))
+    monkeypatch.setattr(deploy.apt, "packages", Mock())
+    monkeypatch.setattr(deploy.files, "put", Mock(return_value=Mock(will_change=False)))
     monkeypatch.setattr(
-        qos.files, "template", Mock(return_value=Mock(will_change=False))
+        deploy.files, "template", Mock(return_value=Mock(will_change=False))
     )
     service = Mock()
-    monkeypatch.setattr(qos.systemd, "service", service)
+    monkeypatch.setattr(deploy.systemd, "service", service)
 
-    qos.limit_egress._inner(rate_mbit=20)
+    deploy.configure._inner(rate_mbit=20)
 
     assert service.call_args.kwargs["daemon_reload"] is reload_unit
     assert service.call_args.kwargs["restarted"] is restart
@@ -41,9 +40,9 @@ def test_reconcile_unchanged_files(monkeypatch, pending, check, reload_unit, res
 @pytest.fixture
 def traffic_control(monkeypatch):
     tc = Mock()
-    monkeypatch.setattr(egress_qos, "default_uplink", lambda: "eth0")
-    monkeypatch.setattr(egress_qos, "json_output", tc.show)
-    monkeypatch.setattr(egress_qos.subprocess, "run", tc.run)
+    monkeypatch.setattr(apply, "default_uplink", lambda: "eth0")
+    monkeypatch.setattr(apply, "json_output", tc.show)
+    monkeypatch.setattr(apply.subprocess, "run", tc.run)
     return tc
 
 
@@ -59,7 +58,7 @@ def test_check_live_rate(monkeypatch, traffic_control, root, expected):
     monkeypatch.setattr(sys, "argv", ["shaper", "20", "--check"])
     traffic_control.show.return_value = [{"root": True, **root}]
 
-    assert egress_qos.main() == expected
+    assert apply.main() == expected
     traffic_control.run.assert_not_called()
 
 
@@ -68,5 +67,5 @@ def test_preserve_unmanaged_root_qdisc(monkeypatch, traffic_control):
     traffic_control.show.return_value = [{"root": True, "kind": "tbf", "handle": "42:"}]
 
     with pytest.raises(SystemExit, match="not managed"):
-        egress_qos.main()
+        apply.main()
     traffic_control.run.assert_not_called()

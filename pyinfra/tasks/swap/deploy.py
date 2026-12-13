@@ -133,7 +133,7 @@ def _configure_disk_swap() -> None:
             )
         server.script(
             name="Create and initialize the swap file before publishing it",
-            src=str(Path(__file__).parent / "files" / "create-swap.sh"),
+            src=str(Path(__file__).parent / "create.sh"),
             args=(path, str(size_mb)),
         )
 

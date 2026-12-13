@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tasks import docker
+from tasks.docker import deploy as docker
 
 
 def test_upgrade_targets_installed_unheld_packages(tmp_path):
@@ -23,7 +23,7 @@ def test_upgrade_targets_installed_unheld_packages(tmp_path):
     subprocess.run(
         [
             "bash",
-            Path(docker.__file__).parent / "files/upgrade-docker.sh",
+            Path(docker.__file__).parent / "upgrade.sh",
             *docker.DOCKER_PACKAGES,
         ],
         env={

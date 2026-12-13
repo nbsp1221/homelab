@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tasks.swap import (
+from tasks.swap.deploy import (
     canonical_fstab_entry,
     swap_size_bytes,
     validate_path,
@@ -40,7 +40,7 @@ def test_partial_swap_initialization_publishes_nothing_and_can_retry(tmp_path):
     path = tmp_path / "swapfile"
     command = [
         "sh",
-        Path(__file__).resolve().parents[1] / "tasks/files/create-swap.sh",
+        Path(__file__).resolve().parents[1] / "tasks/swap/create.sh",
         path,
         "1",
     ]

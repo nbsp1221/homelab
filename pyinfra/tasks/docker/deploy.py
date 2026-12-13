@@ -154,6 +154,6 @@ def upgrade() -> None:
     )
     server.script(
         name="Upgrade installed, unheld Docker packages",
-        src=str(Path(__file__).parent / "files" / "upgrade-docker.sh"),
+        src=str(Path(__file__).parent / "upgrade.sh"),
         args=DOCKER_PACKAGES,
     )

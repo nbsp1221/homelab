@@ -39,6 +39,13 @@ uv run python -m compileall -q bootstrap.py deploy.py inventory.py group_data ta
 uv run pyinfra inventory.py debug-inventory
 ```
 
+## Task layout
+
+Keep standalone tasks in a single module. When a task ships scripts or
+unit files, put them beside its `deploy.py` in a package under `tasks/`.
+Use `__init__.py` only to export the public deploy functions. Callers import
+the task the same way in either case, for example `from tasks import docker`.
+
 ## Operation
 
 The public inventory names each target and records its desired configuration.
@@ -120,7 +127,7 @@ pool defaults. A systemd tmpfiles rule reapplies the setting at boot.
 
 Set a positive integer `egress_rate_mbit` in group data or a host's inventory
 entry, for example `("edge.example", {"egress_rate_mbit": 20})`. The baseline
-passes that rate to `tasks.qos.limit_egress(rate_mbit=...)`. A host without
+passes that rate to `tasks.egress_shaping.configure(rate_mbit=...)`. A host without
 this setting skips the task.
 
 The task expects one uplink for the IPv4/IPv6 default routes in the main
